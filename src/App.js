@@ -3908,7 +3908,7 @@ export default function App() {
               ? order.items.map((item) => ({
                   name: item?.name,
                   quantity: item?.quantity,
-                  price: item?.price,
+                  price: Number(item?.unitPrice || item?.price || 0),
                   selectedSize: item?.selectedSize || item?.size || "",
                   selectedColor: item?.selectedColor || item?.color || ""
                 }))

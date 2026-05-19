@@ -1168,7 +1168,8 @@ const buildInvoiceEmail = (order) => {
   const html = `
     <div style="font-family:Arial,sans-serif;color:#111;line-height:1.5;">
       <h2 style="margin:0 0 12px;">${escapeHtml(config.appName)} Invoice</h2>
-      <p style="margin:0 0 16px;">Hello ${escapeHtml(customerName)}, your order has been placed successfully.</p>
+      <p style="margin:0 0 6px;">Hello ${escapeHtml(customerName)},</p>
+      <p style="margin:0 0 16px;">Thank you for shopping with ${escapeHtml(config.appName)}. Your order has been placed successfully.</p>
       <table style="border-collapse:collapse;width:100%;margin-bottom:16px;">
         <tr><td style="padding:6px 0;"><strong>Order ID:</strong></td><td style="padding:6px 0;">${escapeHtml(orderId)}</td></tr>
         <tr><td style="padding:6px 0;"><strong>Order Date:</strong></td><td style="padding:6px 0;">${escapeHtml(dateLabel)}</td></tr>
