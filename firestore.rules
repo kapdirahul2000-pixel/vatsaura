@@ -23,9 +23,30 @@ service cloud.firestore {
         request.auth.token.email == email;
     }
 
-    function auraFieldsUnchanged() {
-      return request.resource.data.auraPoints == resource.data.auraPoints &&
-        request.resource.data.auraHistory == resource.data.auraHistory;
+    function protectedUserFieldsUnchanged() {
+      return request.resource.data.email == resource.data.email &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.status == resource.data.status &&
+        request.resource.data.joinedAt == resource.data.joinedAt;
+    }
+
+    function validSelfUserUpdate() {
+      let changed = request.resource.data.diff(resource.data).changedKeys();
+
+      return changed.hasOnly([
+        "name",
+        "phone",
+        "gender",
+        "birthdate",
+        "photo",
+        "lastLoginAt",
+        "totalSpent",
+        "totalOrders",
+        "auraPoints",
+        "auraHistory"
+      ]) &&
+        protectedUserFieldsUnchanged();
     }
 
     function isOrderOwner(data) {
@@ -142,7 +163,7 @@ service cloud.firestore {
         resource.data.email == userId &&
         request.resource.data.email is string &&
         request.resource.data.email == userId &&
-        auraFieldsUnchanged()
+        validSelfUserUpdate()
       );
       allow delete: if isAdmin() || isCurrentUserEmail(userId);
     }
