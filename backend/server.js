@@ -333,6 +333,10 @@ const config = {
     pass: String(process.env.SMTP_PASS || process.env.EMAIL_PASS || "").trim(),
     from: String(process.env.SMTP_FROM || process.env.SMTP_USER || process.env.EMAIL_USER || "").trim()
   },
+  invoiceWebhook: {
+    url: String(process.env.APPS_SCRIPT_INVOICE_URL || "").trim(),
+    secret: String(process.env.APPS_SCRIPT_INVOICE_SECRET || "").trim()
+  },
   twilio: {
     accountSid: String(process.env.TWILIO_ACCOUNT_SID || "").trim(),
     authToken: String(process.env.TWILIO_AUTH_TOKEN || "").trim(),
@@ -881,6 +885,67 @@ const sendSmsViaTwilio = (message) =>
     request.end();
   });
 
+const postJsonToExternalUrl = (targetUrl, payload, { timeoutMs = 25_000 } = {}) =>
+  new Promise((resolve, reject) => {
+    let parsedUrl;
+
+    try {
+      parsedUrl = new URL(targetUrl);
+    } catch (error) {
+      reject(new Error(`Invalid URL: ${error.message}`));
+      return;
+    }
+
+    const body = JSON.stringify(payload || {});
+
+    const request = https.request(
+      {
+        protocol: parsedUrl.protocol,
+        hostname: parsedUrl.hostname,
+        port: parsedUrl.port || (parsedUrl.protocol === "https:" ? 443 : 80),
+        path: `${parsedUrl.pathname}${parsedUrl.search}`,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(body)
+        },
+        timeout: timeoutMs
+      },
+      (response) => {
+        let data = "";
+        response.on("data", (chunk) => {
+          data += chunk;
+        });
+        response.on("end", () => {
+          const statusCode = Number(response.statusCode || 0);
+          let parsedBody = null;
+
+          if (data) {
+            try {
+              parsedBody = JSON.parse(data);
+            } catch (_error) {
+              parsedBody = data;
+            }
+          }
+
+          if (statusCode >= 200 && statusCode < 300) {
+            resolve({ success: true, statusCode, body: parsedBody });
+            return;
+          }
+
+          resolve({ success: false, statusCode, body: parsedBody });
+        });
+      }
+    );
+
+    request.on("timeout", () => {
+      request.destroy(new Error("Request timeout"));
+    });
+    request.on("error", reject);
+    request.write(body);
+    request.end();
+  });
+
 const isLikelyGoogleSmtpHost = (host) => /(^|\.)googlemail\.com$|(^|\.)gmail\.com$/i.test(String(host || "").trim());
 
 const gmailSmtpHint =
@@ -1138,6 +1203,64 @@ const buildInvoiceEmail = (order) => {
     text,
     html
   };
+};
+
+const sendInvoiceViaAppsScript = async (order, customerEmail) => {
+  const webhookUrl = String(config.invoiceWebhook.url || "").trim();
+
+  if (!webhookUrl) {
+    return {
+      success: false,
+      hint:
+        "APPS_SCRIPT_INVOICE_URL is not configured on the server. Add the Google Apps Script web app URL and restart the backend."
+    };
+  }
+
+  try {
+    const response = await postJsonToExternalUrl(
+      webhookUrl,
+      {
+        secret: config.invoiceWebhook.secret,
+        customerEmail,
+        order,
+        appName: config.appName
+      },
+      { timeoutMs: 25_000 }
+    );
+
+    if (!response.success) {
+      return {
+        success: false,
+        error:
+          typeof response.body === "string"
+            ? response.body
+            : response.body?.error || `Webhook responded with status ${response.statusCode}.`,
+        hint:
+          typeof response.body === "object" && response.body?.hint
+            ? response.body.hint
+            : "Google Apps Script invoice webhook returned an error. Check the deployed web app URL, secret, and Apps Script execution permissions."
+      };
+    }
+
+    if (response.body && typeof response.body === "object" && response.body.success === false) {
+      return {
+        success: false,
+        error: response.body.error || "Google Apps Script returned success=false.",
+        hint:
+          response.body.hint ||
+          "Open Apps Script deployments/executions and verify the web app is deployed as 'Anyone' and runs as your Gmail account."
+      };
+    }
+
+    return { success: true };
+  } catch (error) {
+    return {
+      success: false,
+      error: error.message || String(error),
+      hint:
+        "Unable to reach Google Apps Script webhook. Check APPS_SCRIPT_INVOICE_URL, web app deployment access, and Apps Script execution logs."
+    };
+  }
 };
 
 const deliverOtp = async (method, otp, toEmail = config.ownerEmail) => {
@@ -1973,8 +2096,12 @@ app.post("/api/orders/send-invoice", authRateLimiter({ max: 40 }), async (req, r
     return;
   }
 
-  const { subject, text, html } = buildInvoiceEmail(order);
-  const result = await sendEmailViaSmtp(subject, text, customerEmail, { html });
+  const result = config.invoiceWebhook.url
+    ? await sendInvoiceViaAppsScript(order, customerEmail)
+    : await sendEmailViaSmtp(...(() => {
+        const { subject, text, html } = buildInvoiceEmail(order);
+        return [subject, text, customerEmail, { html }];
+      })());
 
   if (!result.success) {
     res.status(500).json({
