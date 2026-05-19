@@ -221,7 +221,6 @@ const DEFAULT_TSHIRT_CATEGORIES = [
   "Shree Ram"
 ];
 
-const MAX_HOME_BANNERS = 3;
 const MAX_LATEST_DROPS = 8;
 const MAX_HOME_HIGHLIGHTS = 8;
 const HOME_BANNER_AUTOPLAY_MS = 5200;
@@ -1042,8 +1041,7 @@ const normalizeStoredBanners = (banners) => {
   }
 
   return banners
-    .map((banner, index) => normalizeBanner(banner, index))
-    .slice(0, MAX_HOME_BANNERS);
+    .map((banner, index) => normalizeBanner(banner, index));
 };
 
 const getBannerMediaSource = (banner) => {
@@ -2164,8 +2162,7 @@ export default function App() {
     managedHomepageBanners.length > 0
       ? managedHomepageBanners
       : defaultSettings.banners
-          .map((banner, index) => normalizeBanner(banner, index))
-          .slice(0, MAX_HOME_BANNERS),
+          .map((banner, index) => normalizeBanner(banner, index)),
     [managedHomepageBanners]
   );
   const heroCarouselBanners = useMemo(() => 
@@ -4517,11 +4514,6 @@ export default function App() {
   const saveBanner = () => {
     if (!String(bannerForm.mediaData || "").trim()) {
       setToast("Upload banner media.");
-      return;
-    }
-
-    if (!bannerForm.id && managedHomepageBanners.length >= MAX_HOME_BANNERS) {
-      setToast(`You can upload up to ${MAX_HOME_BANNERS} homepage banners.`);
       return;
     }
 
@@ -8018,7 +8010,7 @@ export default function App() {
                     <div style={{ display: "grid", gap: "6px" }}>
                       <h3 style={{ margin: 0 }}>Homepage Carousel</h3>
                       <p style={{ margin: 0, color: tone.muted }}>
-                        Upload up to {MAX_HOME_BANNERS} banners in any mix of images and videos. The homepage follows the order shown on the right.
+                        Upload banners in any mix of images and videos. The homepage follows the order shown on the right.
                       </p>
                     </div>
                     <input value={bannerForm.title} onChange={(event) => setBannerFormField("title", event.target.value)} placeholder="Banner label" style={inputStyle} />
@@ -8147,7 +8139,6 @@ export default function App() {
                         <button
                           onClick={saveBanner}
                           style={primaryButtonStyle}
-                          disabled={!bannerForm.id && managedHomepageBanners.length >= MAX_HOME_BANNERS}
                         >
                           {bannerForm.id ? "Update Banner" : "Add Banner"}
                         </button>
@@ -8324,7 +8315,7 @@ export default function App() {
                   <div className="admin-stack admin-stack--wide">
                     <div>
                       <h3 style={{ marginTop: 0 }}>
-                        Homepage Banners ({managedHomepageBanners.length}/{MAX_HOME_BANNERS})
+                        Homepage Banners ({managedHomepageBanners.length})
                       </h3>
                       <div style={{ display: "grid", gap: "12px" }}>
                         {managedHomepageBanners.map((banner, index) => (
