@@ -900,7 +900,12 @@ const formatSmtpFailureHint = (err) => {
   return "Verify SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, and SMTP_FROM in the server .env file, restart the backend, and try again.";
 };
 
-const sendEmailViaSmtp = async (subject, text, toEmail = config.ownerEmail) => {
+const sendEmailViaSmtp = async (
+  subject,
+  text,
+  toEmail = config.ownerEmail,
+  { html } = {}
+) => {
   const raw = config.smtp;
   let host = String(raw.host || "").trim();
   const port = Number(raw.port || 587);
@@ -957,7 +962,8 @@ const sendEmailViaSmtp = async (subject, text, toEmail = config.ownerEmail) => {
       to: toEmail,
       replyTo: user || undefined,
       subject,
-      text
+      text,
+      ...(html ? { html } : {})
     });
 
     return { success: true };
@@ -972,6 +978,147 @@ const sendEmailViaSmtp = async (subject, text, toEmail = config.ownerEmail) => {
       hint
     };
   }
+};
+
+const formatCurrencyInr = (value) =>
+  `Rs. ${Number(value || 0).toLocaleString("en-IN", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2
+  })}`;
+
+const escapeHtml = (value) =>
+  String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+const buildInvoiceEmail = (order) => {
+  const safeOrder = order && typeof order === "object" ? order : {};
+  const items = Array.isArray(safeOrder.items) ? safeOrder.items : [];
+  const customer = safeOrder.customer && typeof safeOrder.customer === "object" ? safeOrder.customer : {};
+  const customerName = String(customer.name || "Customer").trim() || "Customer";
+  const orderId = String(safeOrder.id || "").trim() || "N/A";
+  const dateLabel =
+    String(safeOrder.dateLabel || "").trim() || new Date().toLocaleString("en-IN");
+  const paymentMethod = String(safeOrder.paymentMethod || "").trim() || "N/A";
+  const status = String(safeOrder.status || "").trim() || "Placed";
+  const shippingLines = [
+    String(customer.address || "").trim(),
+    [String(customer.city || "").trim(), String(customer.pincode || "").trim()].filter(Boolean).join(" - "),
+    String(customer.landmark || "").trim()
+  ].filter(Boolean);
+  const itemRows = items.map((item, index) => {
+    const quantity = Math.max(1, Number(item?.quantity || 1));
+    const unitPrice = Number(item?.price || 0);
+    const lineTotal = unitPrice * quantity;
+    const size = String(item?.selectedSize || item?.size || "").trim();
+    const color = String(item?.selectedColor || item?.color || "").trim();
+    const variants = [size, color].filter(Boolean).join(" | ");
+
+    return {
+      label: String(item?.name || `Item ${index + 1}`).trim() || `Item ${index + 1}`,
+      variants,
+      quantity,
+      unitPrice,
+      lineTotal
+    };
+  });
+
+  const itemsText = itemRows.length
+    ? itemRows
+        .map(
+          (item, index) =>
+            `${index + 1}. ${item.label}${item.variants ? ` (${item.variants})` : ""} x${item.quantity} - ${formatCurrencyInr(item.lineTotal)}`
+        )
+        .join("\n")
+    : "No line items available.";
+
+  const itemsHtml = itemRows.length
+    ? itemRows
+        .map(
+          (item) =>
+            `<tr>
+              <td style="padding:8px;border:1px solid #e5e5e5;">${escapeHtml(item.label)}${item.variants ? `<div style="color:#666;font-size:12px;margin-top:4px;">${escapeHtml(item.variants)}</div>` : ""}</td>
+              <td style="padding:8px;border:1px solid #e5e5e5;text-align:center;">${item.quantity}</td>
+              <td style="padding:8px;border:1px solid #e5e5e5;text-align:right;">${escapeHtml(formatCurrencyInr(item.unitPrice))}</td>
+              <td style="padding:8px;border:1px solid #e5e5e5;text-align:right;">${escapeHtml(formatCurrencyInr(item.lineTotal))}</td>
+            </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="4" style="padding:8px;border:1px solid #e5e5e5;">No line items available.</td></tr>`;
+
+  const summaryLines = [
+    `Subtotal: ${formatCurrencyInr(safeOrder.itemsSubtotal)}`,
+    Number(safeOrder.codCharge || 0) > 0 ? `COD Charge: ${formatCurrencyInr(safeOrder.codCharge)}` : "",
+    Number(safeOrder.auraPointsUsed || 0) > 0 ? `Wallet Used: ${formatCurrencyInr(safeOrder.auraPointsUsed)}` : "",
+    `Total: ${formatCurrencyInr(safeOrder.total)}`,
+    Number(safeOrder.remainingPayable || 0) > 0 ? `Amount Paid Online/On Delivery: ${formatCurrencyInr(safeOrder.remainingPayable)}` : ""
+  ].filter(Boolean);
+
+  const text = [
+    `Hello ${customerName},`,
+    "",
+    `Thank you for shopping with ${config.appName}. Your order has been placed successfully.`,
+    "",
+    `Order ID: ${orderId}`,
+    `Order Date: ${dateLabel}`,
+    `Payment Method: ${paymentMethod}`,
+    `Order Status: ${status}`,
+    "",
+    "Items:",
+    itemsText,
+    "",
+    ...summaryLines,
+    "",
+    "Delivery Address:",
+    shippingLines.length ? shippingLines.join("\n") : "Address not available.",
+    "",
+    `Phone: ${String(customer.phone || "").trim() || "N/A"}`,
+    "",
+    `Regards,`,
+    `${config.appName} Team`
+  ].join("\n");
+
+  const html = `
+    <div style="font-family:Arial,sans-serif;color:#111;line-height:1.5;">
+      <h2 style="margin:0 0 12px;">${escapeHtml(config.appName)} Invoice</h2>
+      <p style="margin:0 0 16px;">Hello ${escapeHtml(customerName)}, your order has been placed successfully.</p>
+      <table style="border-collapse:collapse;width:100%;margin-bottom:16px;">
+        <tr><td style="padding:6px 0;"><strong>Order ID:</strong></td><td style="padding:6px 0;">${escapeHtml(orderId)}</td></tr>
+        <tr><td style="padding:6px 0;"><strong>Order Date:</strong></td><td style="padding:6px 0;">${escapeHtml(dateLabel)}</td></tr>
+        <tr><td style="padding:6px 0;"><strong>Payment Method:</strong></td><td style="padding:6px 0;">${escapeHtml(paymentMethod)}</td></tr>
+        <tr><td style="padding:6px 0;"><strong>Status:</strong></td><td style="padding:6px 0;">${escapeHtml(status)}</td></tr>
+      </table>
+      <table style="border-collapse:collapse;width:100%;margin-bottom:16px;">
+        <thead>
+          <tr>
+            <th style="padding:8px;border:1px solid #e5e5e5;text-align:left;background:#f7f7f7;">Item</th>
+            <th style="padding:8px;border:1px solid #e5e5e5;text-align:center;background:#f7f7f7;">Qty</th>
+            <th style="padding:8px;border:1px solid #e5e5e5;text-align:right;background:#f7f7f7;">Price</th>
+            <th style="padding:8px;border:1px solid #e5e5e5;text-align:right;background:#f7f7f7;">Total</th>
+          </tr>
+        </thead>
+        <tbody>${itemsHtml}</tbody>
+      </table>
+      <div style="margin-bottom:16px;">
+        ${summaryLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
+      </div>
+      <div style="margin-bottom:16px;">
+        <strong>Delivery Address:</strong>
+        <div>${shippingLines.length ? shippingLines.map((line) => escapeHtml(line)).join("<br />") : "Address not available."}</div>
+        <div>Phone: ${escapeHtml(String(customer.phone || "").trim() || "N/A")}</div>
+      </div>
+      <p style="margin:0;">Regards,<br />${escapeHtml(config.appName)} Team</p>
+    </div>
+  `;
+
+  return {
+    subject: `${config.appName} Invoice - ${orderId}`,
+    text,
+    html
+  };
 };
 
 const deliverOtp = async (method, otp, toEmail = config.ownerEmail) => {
@@ -1796,6 +1943,29 @@ app.post("/api/payment/create-order", async (req, res) => {
     console.error("Razorpay Order Error:", error);
     res.status(500).json({ error: "Unable to create Razorpay order." });
   }
+});
+
+app.post("/api/orders/send-invoice", authRateLimiter({ max: 40 }), async (req, res) => {
+  const order = req.body?.order;
+  const customerEmail = normalizeEmail(order?.customer?.email || order?.userEmail);
+
+  if (!customerEmail) {
+    res.status(400).json({ error: "Customer email is required." });
+    return;
+  }
+
+  const { subject, text, html } = buildInvoiceEmail(order);
+  const result = await sendEmailViaSmtp(subject, text, customerEmail, { html });
+
+  if (!result.success) {
+    res.status(500).json({
+      error: "Unable to send invoice email.",
+      hint: result.hint || result.error || ""
+    });
+    return;
+  }
+
+  res.json({ success: true });
 });
 
 app.post("/api/auth/signup", (req, res) => {
