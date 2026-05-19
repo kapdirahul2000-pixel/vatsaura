@@ -69,8 +69,22 @@ const DEFAULT_ADMIN_EMAILS = [
   "vatsaurateam@gmail.com"
 ];
 
+const FIREBASE_SECURETOKEN_CERTS_URL =
+  "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
+const FIREBASE_CERT_CACHE_MS = 60 * 60 * 1000;
+let firebaseSecureTokenCertCache = {
+  expiresAt: 0,
+  certs: null
+};
+
+const isPlaceholderFirebaseValue = (value) =>
+  /your-project-id|your-service-account-email|example/i.test(String(value || "").trim());
+
 const getFirebasePrivateKey = () =>
   String(process.env.FIREBASE_PRIVATE_KEY || "").replace(/\\n/g, "\n");
+
+const getFirebaseProjectId = () =>
+  String(process.env.REACT_APP_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || "").trim();
 
 const getFirebaseServiceAccount = () => {
   const rawServiceAccount = String(
@@ -79,6 +93,13 @@ const getFirebaseServiceAccount = () => {
 
   if (rawServiceAccount) {
     const parsed = JSON.parse(rawServiceAccount);
+    if (
+      isPlaceholderFirebaseValue(parsed.project_id) ||
+      isPlaceholderFirebaseValue(parsed.client_email)
+    ) {
+      return null;
+    }
+
     return {
       ...parsed,
       private_key: String(parsed.private_key || "").replace(/\\n/g, "\n")
@@ -91,7 +112,13 @@ const getFirebaseServiceAccount = () => {
   const clientEmail = String(process.env.FIREBASE_CLIENT_EMAIL || "").trim();
   const privateKey = getFirebasePrivateKey();
 
-  if (projectId && clientEmail && privateKey) {
+  if (
+    projectId &&
+    clientEmail &&
+    privateKey &&
+    !isPlaceholderFirebaseValue(projectId) &&
+    !isPlaceholderFirebaseValue(clientEmail)
+  ) {
     return {
       project_id: projectId,
       client_email: clientEmail,
@@ -116,6 +143,148 @@ const initializeFirebaseAdmin = () => {
   return firebaseAdmin.initializeApp({
     credential: firebaseAdmin.credential.cert(serviceAccount)
   });
+};
+
+const decodeBase64Url = (value) => {
+  const normalized = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+  const padding = normalized.length % 4 === 0 ? "" : "=".repeat(4 - (normalized.length % 4));
+  return Buffer.from(`${normalized}${padding}`, "base64").toString("utf8");
+};
+
+const fetchJson = (url) =>
+  new Promise((resolve, reject) => {
+    https
+      .get(url, (response) => {
+        let data = "";
+
+        response.on("data", (chunk) => {
+          data += chunk;
+        });
+
+        response.on("end", () => {
+          if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) {
+            reject(new Error(`Request failed with status ${response.statusCode || "unknown"}.`));
+            return;
+          }
+
+          try {
+            resolve(JSON.parse(data));
+          } catch (error) {
+            reject(new Error(`Unable to parse JSON response: ${error.message}`));
+          }
+        });
+      })
+      .on("error", reject);
+  });
+
+const getFirebaseSecureTokenCerts = async () => {
+  if (firebaseSecureTokenCertCache.certs && firebaseSecureTokenCertCache.expiresAt > Date.now()) {
+    return firebaseSecureTokenCertCache.certs;
+  }
+
+  const certs = await fetchJson(FIREBASE_SECURETOKEN_CERTS_URL);
+
+  firebaseSecureTokenCertCache = {
+    certs,
+    expiresAt: Date.now() + FIREBASE_CERT_CACHE_MS
+  };
+
+  return certs;
+};
+
+const verifyFirebaseTokenWithPublicCerts = async (token) => {
+  const projectId = getFirebaseProjectId();
+
+  if (!projectId) {
+    throw new Error("Firebase project ID is not configured.");
+  }
+
+  const parts = String(token || "").split(".");
+  if (parts.length !== 3) {
+    throw new Error("Malformed Firebase ID token.");
+  }
+
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(decodeBase64Url(parts[0]));
+    payload = JSON.parse(decodeBase64Url(parts[1]));
+  } catch (error) {
+    throw new Error(`Unable to decode Firebase ID token: ${error.message}`);
+  }
+
+  if (header.alg !== "RS256" || !header.kid) {
+    throw new Error("Unexpected Firebase ID token header.");
+  }
+
+  if (payload.aud !== projectId) {
+    throw new Error("Firebase ID token project mismatch.");
+  }
+
+  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
+    throw new Error("Unexpected Firebase ID token issuer.");
+  }
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (typeof payload.exp !== "number" || payload.exp <= nowSeconds) {
+    throw new Error("Firebase ID token has expired.");
+  }
+
+  if (typeof payload.iat !== "number" || payload.iat > nowSeconds + 60) {
+    throw new Error("Firebase ID token issued-at time is invalid.");
+  }
+
+  const certs = await getFirebaseSecureTokenCerts();
+  const cert = certs[header.kid];
+
+  if (!cert) {
+    firebaseSecureTokenCertCache = { certs: null, expiresAt: 0 };
+    const refreshedCerts = await getFirebaseSecureTokenCerts();
+    const refreshedCert = refreshedCerts[header.kid];
+
+    if (!refreshedCert) {
+      throw new Error("Firebase signing certificate not found for token.");
+    }
+
+    const verifier = crypto.createVerify("RSA-SHA256");
+    verifier.update(`${parts[0]}.${parts[1]}`);
+    verifier.end();
+
+    if (!verifier.verify(refreshedCert, parts[2], "base64")) {
+      throw new Error("Firebase ID token signature is invalid.");
+    }
+
+    return payload;
+  }
+
+  const verifier = crypto.createVerify("RSA-SHA256");
+  verifier.update(`${parts[0]}.${parts[1]}`);
+  verifier.end();
+
+  if (!verifier.verify(cert, parts[2], "base64")) {
+    throw new Error("Firebase ID token signature is invalid.");
+  }
+
+  return payload;
+};
+
+const decodeFirebaseIdToken = async (token) => {
+  try {
+    initializeFirebaseAdmin();
+    return await firebaseAdmin.auth().verifyIdToken(token);
+  } catch (error) {
+    const message = String(error?.message || error || "");
+    const missingAdminCredentials =
+      /Firebase Admin SDK credentials are not configured|Failed to parse private key|Failed to determine service account|project ID|client email/i.test(
+        message
+      );
+
+    if (!missingAdminCredentials) {
+      throw error;
+    }
+
+    return verifyFirebaseTokenWithPublicCerts(token);
+  }
 };
 
 const parseEmailList = (value, fallback = DEFAULT_ADMIN_EMAILS) => {
@@ -408,8 +577,7 @@ const verifyFirebaseAdminRequest = async (req) => {
     return null;
   }
 
-  initializeFirebaseAdmin();
-  const decodedToken = await firebaseAdmin.auth().verifyIdToken(token);
+  const decodedToken = await decodeFirebaseIdToken(token);
   const email = normalizeEmail(decodedToken.email);
   const admin =
     isAuthorizedAdminEmail(email) ||
