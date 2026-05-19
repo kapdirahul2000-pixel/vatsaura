@@ -952,11 +952,8 @@ const sendEmailViaSmtp = async (
         : {})
     };
 
-    const transport = nodemailer.createTransport(transportConfig);
-
     const gmailHost = isLikelyGoogleSmtpHost(host);
-
-    await transport.sendMail({
+    const mailOptions = {
       // Gmail rejects many From addresses that don't match the authenticated account.
       from: gmailHost && user && normalizeEmail(from) !== userLower ? user : from,
       to: toEmail,
@@ -964,7 +961,29 @@ const sendEmailViaSmtp = async (
       subject,
       text,
       ...(html ? { html } : {})
-    });
+    };
+
+    try {
+      const transport = nodemailer.createTransport(transportConfig);
+      await transport.sendMail(mailOptions);
+    } catch (primaryError) {
+      if (!gmailHost || !user || !pass) {
+        throw primaryError;
+      }
+
+      const gmailFallbackTransport = nodemailer.createTransport({
+        service: "gmail",
+        auth: { user, pass },
+        secure: true,
+        connectionTimeout: 25_000,
+        socketTimeout: 25_000
+      });
+
+      await gmailFallbackTransport.sendMail({
+        ...mailOptions,
+        from: user
+      });
+    }
 
     return { success: true };
   } catch (error) {

@@ -3880,46 +3880,51 @@ export default function App() {
         nextUserRecord,
         { merge: true }
       );
-      try {
-        await fetch(buildApiUrl("/api/orders/send-invoice"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            order: {
-              id: order.id,
-              dateLabel: order.dateLabel,
-              paymentMethod: order.paymentMethod,
-              status: order.status,
-              total: order.total,
-              codCharge: order.codCharge,
-              auraPointsUsed: order.auraPointsUsed,
-              remainingPayable: order.remainingPayable,
-              itemsSubtotal: cartTotal,
-              userEmail: order.userEmail,
-              customer: {
-                name: order.customer?.name,
-                email: order.customer?.email,
-                phone: order.customer?.phone,
-                address: order.customer?.address,
-                city: order.customer?.city,
-                pincode: order.customer?.pincode,
-                landmark: order.customer?.landmark
-              },
-              items: Array.isArray(order.items)
-                ? order.items.map((item) => ({
-                    name: item?.name,
-                    quantity: item?.quantity,
-                    price: item?.price,
-                    selectedSize: item?.selectedSize || item?.size || "",
-                    selectedColor: item?.selectedColor || item?.color || ""
-                  }))
-                : []
-            }
-          })
+      fetch(buildApiUrl("/api/orders/send-invoice"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          order: {
+            id: order.id,
+            dateLabel: order.dateLabel,
+            paymentMethod: order.paymentMethod,
+            status: order.status,
+            total: order.total,
+            codCharge: order.codCharge,
+            auraPointsUsed: order.auraPointsUsed,
+            remainingPayable: order.remainingPayable,
+            itemsSubtotal: cartTotal,
+            userEmail: order.userEmail,
+            customer: {
+              name: order.customer?.name,
+              email: order.customer?.email,
+              phone: order.customer?.phone,
+              address: order.customer?.address,
+              city: order.customer?.city,
+              pincode: order.customer?.pincode,
+              landmark: order.customer?.landmark
+            },
+            items: Array.isArray(order.items)
+              ? order.items.map((item) => ({
+                  name: item?.name,
+                  quantity: item?.quantity,
+                  price: item?.price,
+                  selectedSize: item?.selectedSize || item?.size || "",
+                  selectedColor: item?.selectedColor || item?.color || ""
+                }))
+              : []
+          }
+        })
+      })
+        .then(async (invoiceResponse) => {
+          if (!invoiceResponse.ok) {
+            const invoiceError = await invoiceResponse.text().catch(() => "");
+            console.error("Invoice email failed:", invoiceError || invoiceResponse.status);
+          }
+        })
+        .catch((invoiceError) => {
+          console.error("Invoice email failed:", invoiceError);
         });
-      } catch (invoiceError) {
-        console.error("Invoice email failed:", invoiceError);
-      }
 
       setOrders((prev) => sortOrdersNewestFirst([order, ...prev]));
       setUsers((prev) => {
