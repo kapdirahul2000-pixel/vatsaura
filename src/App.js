@@ -3459,7 +3459,7 @@ export default function App() {
       }
 
       const options = {
-        key: process.env.REACT_APP_RAZORPAY_KEY_ID || orderData.key_id || "rzp_live_SmMk7YKFu4mTU6",
+        key: orderData.key_id || process.env.REACT_APP_RAZORPAY_KEY_ID,
         amount: orderData.amount,
         currency: orderData.currency,
         name: siteName,

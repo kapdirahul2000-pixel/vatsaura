@@ -1790,7 +1790,7 @@ app.post("/api/payment/create-order", async (req, res) => {
       id: response.id,
       currency: response.currency,
       amount: response.amount,
-      key_id: razorpay.key_id
+      key_id: process.env.RAZORPAY_KEY_ID
     });
   } catch (error) {
     console.error("Razorpay Order Error:", error);
