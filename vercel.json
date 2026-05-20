@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/feed.xml",
+      "destination": "https://vatsaura.onrender.com/feed.xml"
+    }
+  ]
+}

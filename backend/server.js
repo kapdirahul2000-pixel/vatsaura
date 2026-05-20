@@ -91,6 +91,9 @@ const getFirebasePrivateKey = () =>
 const getFirebaseProjectId = () =>
   String(process.env.REACT_APP_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || "").trim();
 
+const getFirebaseWebApiKey = () =>
+  String(process.env.REACT_APP_FIREBASE_API_KEY || process.env.FIREBASE_API_KEY || "").trim();
+
 const getFirebaseServiceAccount = () => {
   const rawServiceAccount = String(
     process.env.FIREBASE_SERVICE_ACCOUNT || process.env.FIREBASE_SERVICE_ACCOUNT_JSON || ""
@@ -181,6 +184,82 @@ const fetchJson = (url) =>
       })
       .on("error", reject);
   });
+
+const decodeFirestoreValue = (value) => {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  if ("nullValue" in value) {
+    return null;
+  }
+
+  if ("stringValue" in value) {
+    return String(value.stringValue || "");
+  }
+
+  if ("booleanValue" in value) {
+    return Boolean(value.booleanValue);
+  }
+
+  if ("integerValue" in value) {
+    return Number(value.integerValue) || 0;
+  }
+
+  if ("doubleValue" in value) {
+    return Number(value.doubleValue) || 0;
+  }
+
+  if ("timestampValue" in value) {
+    return String(value.timestampValue || "");
+  }
+
+  if ("mapValue" in value) {
+    const fields = value.mapValue?.fields || {};
+    return Object.fromEntries(
+      Object.entries(fields).map(([key, entry]) => [key, decodeFirestoreValue(entry)])
+    );
+  }
+
+  if ("arrayValue" in value) {
+    return Array.isArray(value.arrayValue?.values)
+      ? value.arrayValue.values.map((entry) => decodeFirestoreValue(entry))
+      : [];
+  }
+
+  return null;
+};
+
+const decodeFirestoreDocument = (document) => {
+  const fields = document?.fields;
+
+  if (!fields || typeof fields !== "object") {
+    return null;
+  }
+
+  return Object.fromEntries(
+    Object.entries(fields).map(([key, value]) => [key, decodeFirestoreValue(value)])
+  );
+};
+
+const loadPublicStoreSnapshotFromFirestoreRest = async () => {
+  const projectId = getFirebaseProjectId();
+  const apiKey = getFirebaseWebApiKey();
+
+  if (!projectId || !apiKey) {
+    throw new Error("Firebase public document API credentials are not configured.");
+  }
+
+  const document = await fetchJson(
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}/databases/(default)/documents/${encodeURIComponent(
+      PUBLIC_STORE_COLLECTION
+    )}/${encodeURIComponent(PUBLIC_STORE_DOCUMENT)}?key=${encodeURIComponent(apiKey)}`
+  );
+
+  return decodeFirestoreDocument(document);
+};
 
 const getFirebaseSecureTokenCerts = async () => {
   if (firebaseSecureTokenCertCache.certs && firebaseSecureTokenCertCache.expiresAt > Date.now()) {
@@ -1471,19 +1550,24 @@ const normalizeStoreProducts = (products) =>
     .filter((product) => product.id && product.title && product.link && product.imageLink);
 
 const loadPublicStoreSnapshot = async () => {
-  const appInstance = initializeFirebaseAdmin();
-  const database = firebaseAdmin.firestore(appInstance);
-  const snapshot = await database
-    .collection(PUBLIC_STORE_COLLECTION)
-    .doc(PUBLIC_STORE_DOCUMENT)
-    .get();
+  try {
+    const appInstance = initializeFirebaseAdmin();
+    const database = firebaseAdmin.firestore(appInstance);
+    const snapshot = await database
+      .collection(PUBLIC_STORE_COLLECTION)
+      .doc(PUBLIC_STORE_DOCUMENT)
+      .get();
 
-  if (!snapshot.exists) {
-    return null;
+    if (!snapshot.exists) {
+      return null;
+    }
+
+    const data = snapshot.data();
+    return data && typeof data === "object" ? data : null;
+  } catch (error) {
+    console.warn("Falling back to Firestore REST for public store snapshot:", error?.message || error);
+    return loadPublicStoreSnapshotFromFirestoreRest();
   }
-
-  const data = snapshot.data();
-  return data && typeof data === "object" ? data : null;
 };
 
 const buildMerchantFeedXml = ({ products, settings }) => {
