@@ -2807,10 +2807,12 @@ app.get("/feed.xml", async (_req, res) => {
       settings: snapshot?.settings || {}
     });
 
-    res.set("Content-Type", "application/xml; charset=utf-8");
-    res.set("Cache-Control", "public, max-age=300");
+    res.status(200);
+    res.type("application/xml");
+    res.charset = "utf-8";
+    res.set("Cache-Control", "public, max-age=300, s-maxage=300");
     res.set("X-Content-Type-Options", "nosniff");
-    res.send(xml);
+    res.send(Buffer.from(xml, "utf8"));
   } catch (error) {
     console.error("Merchant feed generation failed:", error);
     res.status(503).type("text/plain").send("Feed temporarily unavailable.");
