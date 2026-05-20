@@ -77,6 +77,8 @@ const PUBLIC_STORE_DOCUMENT = "primary";
 const STORE_BASE_URL = "https://vatsaura.in";
 const DEFAULT_BRAND_NAME = "Vatsaura";
 const DEFAULT_OPENAI_SEO_MODEL = "gpt-4o-mini";
+const DEFAULT_FIREBASE_PROJECT_ID = "vastraauraapp";
+const DEFAULT_FIREBASE_WEB_API_KEY = "AIzaSyAFtIKgn6BpGUkstAm-8dmESBgMy48H6Sg";
 let firebaseSecureTokenCertCache = {
   expiresAt: 0,
   certs: null
@@ -89,10 +91,18 @@ const getFirebasePrivateKey = () =>
   String(process.env.FIREBASE_PRIVATE_KEY || "").replace(/\\n/g, "\n");
 
 const getFirebaseProjectId = () =>
-  String(process.env.REACT_APP_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || "").trim();
+  String(
+    process.env.REACT_APP_FIREBASE_PROJECT_ID ||
+      process.env.FIREBASE_PROJECT_ID ||
+      DEFAULT_FIREBASE_PROJECT_ID
+  ).trim();
 
 const getFirebaseWebApiKey = () =>
-  String(process.env.REACT_APP_FIREBASE_API_KEY || process.env.FIREBASE_API_KEY || "").trim();
+  String(
+    process.env.REACT_APP_FIREBASE_API_KEY ||
+      process.env.FIREBASE_API_KEY ||
+      DEFAULT_FIREBASE_WEB_API_KEY
+  ).trim();
 
 const getFirebaseServiceAccount = () => {
   const rawServiceAccount = String(
@@ -1563,10 +1573,13 @@ const loadPublicStoreSnapshot = async () => {
     }
 
     const data = snapshot.data();
+    console.info("Loaded public store snapshot via Firebase Admin SDK.");
     return data && typeof data === "object" ? data : null;
   } catch (error) {
     console.warn("Falling back to Firestore REST for public store snapshot:", error?.message || error);
-    return loadPublicStoreSnapshotFromFirestoreRest();
+    const snapshot = await loadPublicStoreSnapshotFromFirestoreRest();
+    console.info("Loaded public store snapshot via Firestore REST fallback.");
+    return snapshot;
   }
 };
 
