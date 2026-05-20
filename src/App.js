@@ -59,6 +59,8 @@ const CLOUDINARY_UPLOAD_PRESET = "ml_default";
 const CLOUDINARY_UPLOAD_BASE = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}`;
 const CLOUDINARY_BASE = `https://res.cloudinary.com/${CLOUDINARY_CLOUD_NAME}`;
 const RAZORPAY_CHECKOUT_URL = "https://checkout.razorpay.com/v1/checkout.js";
+const STORE_BASE_URL = "https://vatsaura.in";
+const DEFAULT_BRAND_NAME = "Vatsaura";
 const COD_CHARGE = 100;
 let razorpayCheckoutPromise;
 
@@ -684,6 +686,255 @@ const formatShortDateLabel = (dateKey) => {
 const createAnalyticsVisitorId = () =>
   `vis-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
 
+const buildAbsoluteStoreUrl = (path = "/") => {
+  const normalizedPath = String(path || "").trim() || "/";
+  return new URL(normalizedPath, `${STORE_BASE_URL}/`).toString();
+};
+
+const buildStorePath = (path = "/") => {
+  const normalizedPath = String(path || "").trim() || "/";
+  return normalizedPath.startsWith("/") ? normalizedPath : `/${normalizedPath}`;
+};
+
+const slugify = (value) =>
+  String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/-{2,}/g, "-");
+
+const buildProductSlug = (product) => {
+  const explicitSlug = slugify(product?.seo?.slug || product?.slug || "");
+
+  if (explicitSlug) {
+    return explicitSlug;
+  }
+
+  const baseSlug = slugify(product?.name || product?.category || "product");
+  const fallbackId = String(product?.id || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+  return baseSlug || fallbackId || "product";
+};
+
+const buildProductPath = (product) => buildStorePath(`/products/${buildProductSlug(product)}`);
+
+const buildProductUrl = (product) => buildAbsoluteStoreUrl(buildProductPath(product));
+
+const getRouteProductMatch = () => {
+  const pathname = String(window.location.pathname || "").trim();
+  const pathMatch = pathname.match(/^\/products\/([^/]+)\/?$/i);
+
+  if (pathMatch?.[1]) {
+    return {
+      slug: slugify(pathMatch[1]),
+      productId: ""
+    };
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  return {
+    slug: "",
+    productId: String(params.get("product") || "").trim()
+  };
+};
+
+const syncCanonicalUrl = (href) => {
+  let canonical = document.querySelector('link[rel="canonical"]');
+
+  if (!canonical) {
+    canonical = document.createElement("link");
+    canonical.setAttribute("rel", "canonical");
+    document.head.appendChild(canonical);
+  }
+
+  canonical.setAttribute("href", href);
+};
+
+const updateHeadMeta = (selector, attributes, content) => {
+  let element = document.head.querySelector(selector);
+
+  if (!element) {
+    element = document.createElement("meta");
+    Object.entries(attributes).forEach(([key, value]) => {
+      element.setAttribute(key, value);
+    });
+    document.head.appendChild(element);
+  }
+
+  element.setAttribute("content", content);
+};
+
+const dedupeValues = (values, limit = 50) =>
+  [...new Set((Array.isArray(values) ? values : []).map((entry) => String(entry || "").trim()).filter(Boolean))]
+    .slice(0, limit);
+
+const trimSeoText = (value, maxLength = 160) => {
+  const cleaned = String(value || "").replace(/\s+/g, " ").trim();
+
+  if (cleaned.length <= maxLength) {
+    return cleaned;
+  }
+
+  const shortened = cleaned.slice(0, Math.max(0, maxLength - 1)).replace(/\s+\S*$/, "");
+  return `${shortened}.`;
+};
+
+const inferProductThemes = (product) => {
+  const source = `${product?.name || ""} ${product?.category || ""} ${product?.description || ""} ${product?.badge || ""}`.toLowerCase();
+  const themes = [];
+
+  if (/\bhanuman|bajrang|krishna|mahadev|shiv|ram|radha|narsimha|narasimha|spiritual|hindu\b/.test(source)) {
+    themes.push("spiritual", "hindu fashion");
+  }
+
+  if (/\banime|manga|otaku\b/.test(source)) {
+    themes.push("anime");
+  }
+
+  if (/\bover.?sized|streetwear|urban|graphic|drop\b/.test(source)) {
+    themes.push("streetwear", "oversized");
+  }
+
+  if (!themes.includes("streetwear")) {
+    themes.push("streetwear");
+  }
+
+  return dedupeValues(themes, 8);
+};
+
+const buildLocalKeywordCandidates = (product) => {
+  const name = String(product?.name || "").trim();
+  const category = String(product?.category || "").trim();
+  const source = `${name} ${category}`.toLowerCase();
+  const deityMatch = source.match(/hanuman|bajrangbali|krishna|mahadev|shiv|ram|narsimha|narasimha|radha/);
+  const hero = deityMatch ? deityMatch[0] : category || "streetwear";
+
+  return dedupeValues([
+    name.toLowerCase(),
+    `${hero} tshirt`,
+    `${hero} oversized tshirt`,
+    `${hero} oversized tee india`,
+    `${hero} streetwear`,
+    "spiritual streetwear",
+    "hindu fashion",
+    "oversized tshirt india",
+    "premium oversized tshirt",
+    "anime streetwear india",
+    category ? `${category.toLowerCase()} oversized tshirt` : "",
+    inferProductThemes(product).includes("anime") ? `${hero} anime tee` : "",
+    inferProductThemes(product).includes("spiritual") ? "spiritual oversized tshirt" : "",
+    "streetwear india"
+  ], 16);
+};
+
+const buildLocalSeoPayload = (product) => {
+  const slug = buildProductSlug(product);
+  const canonicalUrl = buildAbsoluteStoreUrl(`/products/${slug}`);
+  const brandName = String(product?.brand || DEFAULT_BRAND_NAME).trim() || DEFAULT_BRAND_NAME;
+  const keywords = buildLocalKeywordCandidates(product);
+  const metaDescription = trimSeoText(
+    product?.description ||
+      `Shop ${product?.name || "premium streetwear"} by ${brandName}. Premium oversized fashion inspired by Indian streetwear trends.`,
+    158
+  );
+  const imageAltText = `${product?.name || "Product"} by ${brandName}`;
+  const imageAltTexts = getProductImages(product).map((_, index) =>
+    index === 0 ? imageAltText : `${product?.name || "Product"} view ${index + 1}`
+  );
+
+  return {
+    slug,
+    title: trimSeoText(
+      `${product?.name || "Product"} | ${
+        inferProductThemes(product).includes("spiritual")
+          ? "Spiritual Streetwear"
+          : inferProductThemes(product).includes("anime")
+            ? "Anime Streetwear"
+            : "Premium Streetwear"
+      } | ${brandName}`,
+      68
+    ),
+    metaDescription,
+    keywords,
+    trendingTags: dedupeValues([...keywords.slice(0, 8), "indian fashion", "streetwear india"], 12),
+    productTags: dedupeValues([product?.category, ...inferProductThemes(product), ...keywords.slice(0, 5)], 12),
+    imageAltText,
+    imageAltTexts,
+    canonicalUrl,
+    heading: String(product?.name || "").trim(),
+    openGraph: {
+      title: "",
+      description: metaDescription,
+      url: canonicalUrl,
+      image: getProductImages(product)[0] || "",
+      type: "product"
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: "",
+      description: metaDescription,
+      image: getProductImages(product)[0] || ""
+    },
+    generatedAt: new Date().toISOString(),
+    source: "frontend-rules"
+  };
+};
+
+const normalizeSeoData = (product) => {
+  const fallback = buildLocalSeoPayload(product);
+  const seo = product?.seo && typeof product.seo === "object" ? product.seo : {};
+  const slug = slugify(seo.slug || product?.slug || fallback.slug) || fallback.slug;
+  const canonicalUrl = buildAbsoluteStoreUrl(`/products/${slug}`);
+  const title = trimSeoText(seo.title || fallback.title, 68);
+  const metaDescription = trimSeoText(seo.metaDescription || fallback.metaDescription, 158);
+  const imageUrl = getProductImages(product)[0] || "";
+  const imageAltTexts = dedupeValues(
+    Array.isArray(seo.imageAltTexts) && seo.imageAltTexts.length > 0
+      ? seo.imageAltTexts
+      : fallback.imageAltTexts,
+    10
+  );
+
+  return {
+    ...fallback,
+    ...seo,
+    slug,
+    title,
+    metaDescription,
+    keywords: dedupeValues(seo.keywords || fallback.keywords, 16),
+    trendingTags: dedupeValues(seo.trendingTags || fallback.trendingTags, 14),
+    productTags: dedupeValues(seo.productTags || fallback.productTags, 14),
+    imageAltText: String(seo.imageAltText || imageAltTexts[0] || fallback.imageAltText).trim(),
+    imageAltTexts,
+    canonicalUrl,
+    heading: String(seo.heading || product?.name || fallback.heading).trim(),
+    openGraph: {
+      ...fallback.openGraph,
+      ...(seo.openGraph || {}),
+      title,
+      description: metaDescription,
+      url: canonicalUrl,
+      image: String(seo?.openGraph?.image || imageUrl || fallback.openGraph.image || "").trim(),
+      type: "product"
+    },
+    twitter: {
+      ...fallback.twitter,
+      ...(seo.twitter || {}),
+      title,
+      description: metaDescription,
+      image: String(seo?.twitter?.image || imageUrl || fallback.twitter.image || "").trim(),
+      card: "summary_large_image"
+    }
+  };
+};
+
+const getProductImageAlt = (product, index = 0, fallback = "") => {
+  const seo = normalizeSeoData(product);
+  return seo.imageAltTexts?.[index] || seo.imageAltText || fallback || product?.name || DEFAULT_BRAND_NAME;
+};
+
 const readOrCreateVisitorId = () => {
   const existing = readLocalValue(ANALYTICS_STORAGE_KEYS.visitorId, "");
 
@@ -1122,35 +1373,35 @@ const normalizeProductsState = (
       : defaultProducts;
 
   const normalizedProducts = safeProducts
-    .map(normalizeProduct)
+    .map(enrichProductWithSeo)
     .filter((product) => product.department !== "shirts")
     .map((product, index) => {
       const normalizedCategory = normalizeCategoryName(product.category);
 
-      return {
+      return enrichProductWithSeo({
         ...product,
         department: "tshirts",
         category:
           categories.includes(normalizedCategory)
             ? normalizedCategory
             : categories[index % categories.length] || DEFAULT_TSHIRT_CATEGORIES[0]
-      };
+      });
     });
 
   return normalizedProducts.length > 0
     ? normalizedProducts
     : defaultProducts.map((product, index) => {
-        const normalizedProduct = normalizeProduct(product);
+        const normalizedProduct = enrichProductWithSeo(product);
         const normalizedCategory = normalizeCategoryName(normalizedProduct.category);
 
-        return {
+        return enrichProductWithSeo({
           ...normalizedProduct,
           department: "tshirts",
           category:
             categories.includes(normalizedCategory)
               ? normalizedCategory
               : categories[index % categories.length] || DEFAULT_TSHIRT_CATEGORIES[0]
-        };
+        });
       });
 };
 
@@ -1430,13 +1681,107 @@ const normalizeProduct = (product) => ({
   price: Number(product.price) || 0,
   discount: Number(product.discount) || 0,
   stock: Number(product.stock) || 0,
+  brand: String(product.brand || DEFAULT_BRAND_NAME).trim() || DEFAULT_BRAND_NAME,
   availability: normalizeProductAvailability(product.availability, product.stock),
   createdAt: product.createdAt || Date.now(),
+  updatedAt: product.updatedAt || product.createdAt || Date.now(),
   mediaImages: getProductImages(product),
   sizeChartImage: getProductSizeChartImage(product),
   videoData: getProductVideo(product),
-  imageData: getProductImages(product)[0] || product.imageData || ""
+  imageData: getProductImages(product)[0] || product.imageData || "",
+  slug: buildProductSlug(product)
 });
+
+const enrichProductWithSeo = (product) => {
+  const normalizedProduct = normalizeProduct(product);
+  const seo = normalizeSeoData(normalizedProduct);
+
+  return {
+    ...normalizedProduct,
+    slug: seo.slug,
+    seo
+  };
+};
+
+const buildProductSchema = (product, brandName) => {
+  if (!product) {
+    return null;
+  }
+
+  const seo = normalizeSeoData(product);
+  const productUrl = seo.canonicalUrl || buildProductUrl(product);
+  const productImages = getProductImages(product);
+  const productPrice = discountPrice(product);
+  const availability = normalizeProductAvailability(product.availability, product.stock);
+  const schemaAvailability =
+    availability === PRODUCT_AVAILABILITY.IN_STOCK
+      ? "https://schema.org/InStock"
+      : availability === PRODUCT_AVAILABILITY.COMING_SOON
+        ? "https://schema.org/PreOrder"
+        : "https://schema.org/OutOfStock";
+
+  return {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    productID: product.id,
+    sku: product.id,
+    name: seo.heading || product.name,
+    description: seo.metaDescription || product.description,
+    url: productUrl,
+    image: productImages,
+    brand: {
+      "@type": "Brand",
+      name: product.brand || brandName || DEFAULT_BRAND_NAME
+    },
+    keywords: (seo.keywords || []).join(", "),
+    itemCondition: "https://schema.org/NewCondition",
+    offers: {
+      "@type": "Offer",
+      url: productUrl,
+      priceCurrency: "INR",
+      price: Number(productPrice || 0).toFixed(2),
+      availability: schemaAvailability,
+      itemCondition: "https://schema.org/NewCondition",
+      seller: {
+        "@type": "Organization",
+        name: brandName || DEFAULT_BRAND_NAME
+      }
+    }
+  };
+};
+
+const generateProductSeoData = async (product) => {
+  const fallbackProduct = enrichProductWithSeo(product);
+
+  try {
+    const response = await fetch(buildApiUrl("/api/seo/product"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        product: {
+          ...product,
+          slug: buildProductSlug(product)
+        }
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error(`SEO API failed with status ${response.status}`);
+    }
+
+    const payload = await response.json();
+    return enrichProductWithSeo({
+      ...product,
+      slug: payload?.seo?.slug || buildProductSlug(product),
+      seo: payload?.seo || fallbackProduct.seo
+    });
+  } catch (error) {
+    console.warn("SEO generation fallback used:", error?.message || error);
+    return fallbackProduct;
+  }
+};
 
 const buildProductSearchHaystack = (product) =>
   [
@@ -1981,6 +2326,7 @@ export default function App() {
   const activeBannerIndexRef = useRef(0);
   const persistentSaveTimerRef = useRef(null);
   const lastAuthenticatedEmailRef = useRef("");
+  const initialRouteHandledRef = useRef(false);
   const visitorTrackingRef = useRef({
     visitorId: "",
     visitorCreatedAt: 0,
@@ -2007,6 +2353,40 @@ export default function App() {
   const storeAboutUs = settings.aboutUs || defaultSettings.aboutUs;
   const managedTshirtCategories = useMemo(() => sanitizeTshirtCategories(settings.tshirtCategories), [settings.tshirtCategories]);
   const selectedProduct = useMemo(() => products.find((item) => item.id === selectedProductId) || null, [products, selectedProductId]);
+  const relatedProducts = useMemo(() => {
+    if (!selectedProduct) {
+      return [];
+    }
+
+    const selectedTags = new Set(
+      dedupeValues([
+        selectedProduct.category,
+        ...(selectedProduct.seo?.productTags || []),
+        ...(selectedProduct.seo?.keywords || [])
+      ]).map((entry) => entry.toLowerCase())
+    );
+
+    return products
+      .filter((product) => product.id !== selectedProduct.id)
+      .map((product) => {
+        const comparableTags = dedupeValues([
+          product.category,
+          ...(product.seo?.productTags || []),
+          ...(product.seo?.keywords || [])
+        ]).map((entry) => entry.toLowerCase());
+        const sharedTags = comparableTags.filter((entry) => selectedTags.has(entry)).length;
+        const categoryBoost = product.category === selectedProduct.category ? 3 : 0;
+
+        return {
+          product,
+          score: sharedTags + categoryBoost
+        };
+      })
+      .filter((entry) => entry.score > 0)
+      .sort((left, right) => right.score - left.score || Number(right.product.createdAt || 0) - Number(left.product.createdAt || 0))
+      .slice(0, 4)
+      .map((entry) => entry.product);
+  }, [products, selectedProduct]);
   const enabledPaymentOptions = useMemo(() => paymentCatalog.filter(
     (option) => settings.paymentMethods?.[option.value]
   ), [settings.paymentMethods]);
@@ -2749,6 +3129,94 @@ export default function App() {
   }, [selectedProduct]);
 
   useEffect(() => {
+    if (initialRouteHandledRef.current || !storeHydrated) {
+      return;
+    }
+
+    const routeMatch = getRouteProductMatch();
+    const matchingProduct =
+      products.find(
+        (item) =>
+          item.id === routeMatch.productId ||
+          buildProductSlug(item) === routeMatch.slug
+      ) || null;
+
+    if (matchingProduct) {
+      setSelectedProductId(matchingProduct.id);
+      setActivePage("product");
+      window.history.replaceState(
+        { vatsauraPage: "product", productId: matchingProduct.id },
+        "",
+        buildProductPath(matchingProduct)
+      );
+    } else {
+      window.history.replaceState({ vatsauraPage: "home" }, "", buildStorePath("/"));
+    }
+
+    initialRouteHandledRef.current = true;
+  }, [products, storeHydrated]);
+
+  useEffect(() => {
+    const brandName = siteName || DEFAULT_BRAND_NAME;
+    const seo = selectedProduct ? normalizeSeoData(selectedProduct) : null;
+    const isProductPage = activePage === "product" && selectedProduct;
+    const canonicalUrl = isProductPage
+      ? seo?.canonicalUrl || buildProductUrl(selectedProduct)
+      : buildAbsoluteStoreUrl("/");
+    const title = isProductPage
+      ? seo?.title || `${selectedProduct.name} | ${brandName}`
+      : `${brandName} - Premium T-Shirts & Streetwear`;
+    const description = isProductPage
+      ? seo?.metaDescription || selectedProduct.description || `Shop ${selectedProduct.name} from ${brandName}.`
+      : "Shop premium oversized t-shirts and trendy streetwear at Vatsaura.";
+    const schema = isProductPage ? buildProductSchema(selectedProduct, brandName) : null;
+    const schemaScriptId = "vatsaura-product-schema";
+    const existingSchema = document.getElementById(schemaScriptId);
+    const keywords = isProductPage ? (seo?.keywords || []).join(", ") : "premium streetwear, oversized tshirts, fashion india";
+    const previewImage = isProductPage
+      ? seo?.openGraph?.image || seo?.twitter?.image || getProductImages(selectedProduct)[0] || ""
+      : buildAbsoluteStoreUrl("/logo512.png");
+
+    document.title = title;
+    syncCanonicalUrl(canonicalUrl);
+    updateHeadMeta('meta[name="description"]', { name: "description" }, description);
+    updateHeadMeta('meta[name="keywords"]', { name: "keywords" }, keywords);
+    updateHeadMeta('meta[property="og:title"]', { property: "og:title" }, title);
+    updateHeadMeta('meta[property="og:description"]', { property: "og:description" }, description);
+    updateHeadMeta('meta[property="og:url"]', { property: "og:url" }, canonicalUrl);
+    updateHeadMeta('meta[property="og:image"]', { property: "og:image" }, previewImage);
+    updateHeadMeta('meta[property="og:type"]', { property: "og:type" }, isProductPage ? "product" : "website");
+    updateHeadMeta('meta[name="twitter:title"]', { name: "twitter:title" }, title);
+    updateHeadMeta('meta[name="twitter:description"]', { name: "twitter:description" }, description);
+    updateHeadMeta('meta[name="twitter:image"]', { name: "twitter:image" }, previewImage);
+    updateHeadMeta('meta[name="twitter:card"]', { name: "twitter:card" }, "summary_large_image");
+
+    if (!schema) {
+      if (existingSchema) {
+        existingSchema.remove();
+      }
+      return;
+    }
+
+    if (window.location.pathname !== buildProductPath(selectedProduct)) {
+      window.history.replaceState(
+        { vatsauraPage: "product", productId: selectedProduct.id },
+        "",
+        buildProductPath(selectedProduct)
+      );
+    }
+
+    const script = existingSchema || document.createElement("script");
+    script.id = schemaScriptId;
+    script.type = "application/ld+json";
+    script.textContent = JSON.stringify(schema);
+
+    if (!existingSchema) {
+      document.head.appendChild(script);
+    }
+  }, [activePage, selectedProduct, siteName]);
+
+  useEffect(() => {
     setZoomedMedia(null);
     setSizeChartOpen(false);
   }, [selectedProductId, activePage]);
@@ -3140,12 +3608,26 @@ export default function App() {
   }, [hasAdminAccess, isAdminOwner]);
 
   useEffect(() => {
-    window.history.replaceState({ vatsauraPage: activePageRef.current }, "");
+    window.history.replaceState({ vatsauraPage: activePageRef.current }, "", window.location.href);
 
     const handleBrowserBack = () => {
+      const routeMatch = getRouteProductMatch();
+      const locationProduct =
+        products.find(
+          (item) =>
+            item.id === routeMatch.productId ||
+            buildProductSlug(item) === routeMatch.slug
+        ) || null;
       const currentHistory = pageHistoryRef.current;
 
+      if (locationProduct) {
+        setSelectedProductId(locationProduct.id);
+      } else {
+        setSelectedProductId("");
+      }
+
       if (currentHistory.length === 0) {
+        setActivePage(locationProduct ? "product" : "home");
         return;
       }
 
@@ -3153,7 +3635,9 @@ export default function App() {
         setIsEditingProfile(false);
       }
 
-      const previousPage = currentHistory[currentHistory.length - 1] || "home";
+      const previousPage = locationProduct
+        ? "product"
+        : currentHistory[currentHistory.length - 1] || "home";
       setHistory((prev) => prev.slice(0, -1));
       setActivePage(previousPage);
       setMenuOpen(false);
@@ -3163,7 +3647,7 @@ export default function App() {
 
     window.addEventListener("popstate", handleBrowserBack);
     return () => window.removeEventListener("popstate", handleBrowserBack);
-  }, []);
+  }, [products]);
 
   const navigateTo = (page) => {
     if (page === activePage) {
@@ -3177,7 +3661,11 @@ export default function App() {
     }
 
     setHistory((prev) => [...prev, activePage]);
-    window.history.pushState({ vatsauraPage: page }, "");
+    window.history.pushState(
+      { vatsauraPage: page, productId: page === "product" ? selectedProductId : "" },
+      "",
+      buildStorePath("/")
+    );
     setActivePage(page);
     setMenuOpen(false);
     setShowTshirtMenu(false);
@@ -3191,6 +3679,16 @@ export default function App() {
     const previousPage = history[history.length - 1] || "home";
     setHistory((prev) => prev.slice(0, -1));
     setActivePage(previousPage);
+    if (previousPage !== "product") {
+      setSelectedProductId("");
+      window.history.replaceState({ vatsauraPage: previousPage }, "", buildStorePath("/"));
+    } else if (selectedProduct) {
+      window.history.replaceState(
+        { vatsauraPage: previousPage, productId: selectedProduct.id },
+        "",
+        buildProductPath(selectedProduct)
+      );
+    }
     setMenuOpen(false);
     setShowTshirtMenu(false);
     setSearchSuggestionsOpen(false);
@@ -3202,6 +3700,8 @@ export default function App() {
     }
     setActivePage("home");
     setHistory([]);
+    setSelectedProductId("");
+    window.history.replaceState({ vatsauraPage: "home" }, "", buildStorePath("/"));
     setMenuOpen(false);
     setShowTshirtMenu(false);
     setSearchSuggestionsOpen(false);
@@ -3566,7 +4066,16 @@ export default function App() {
   const openProduct = (product) => {
     setSelectedProductId(product.id);
     setProductConfig(createDefaultConfig(product));
-    navigateTo("product");
+    setHistory((prev) => [...prev, activePage]);
+    window.history.pushState(
+      { vatsauraPage: "product", productId: product.id },
+      "",
+      buildProductPath(product)
+    );
+    setActivePage("product");
+    setMenuOpen(false);
+    setShowTshirtMenu(false);
+    setSearchSuggestionsOpen(false);
   };
 
   const handleProductMediaTouchStart = (event) => {
@@ -4327,7 +4836,7 @@ export default function App() {
     setAdminTab("products");
   };
 
-  const saveProduct = () => {
+  const saveProduct = async () => {
     if (!productForm.name.trim() || !productForm.category.trim()) {
       setToast("Enter product name and category.");
       return;
@@ -4340,11 +4849,12 @@ export default function App() {
       return;
     }
 
-    const nextProduct = normalizeProduct({
+    const baseProduct = {
       id: productForm.id || createId("prd"),
       name: productForm.name.trim(),
       department: "tshirts",
       category: normalizedCategory,
+      brand: DEFAULT_BRAND_NAME,
       price: Number(productForm.price),
       discount: Number(productForm.discount),
       stock: Number(productForm.stock),
@@ -4359,8 +4869,11 @@ export default function App() {
       imageData: getProductImages(productForm)[0] || "",
       createdAt: productForm.id
         ? products.find((entry) => entry.id === productForm.id)?.createdAt || Date.now()
-        : Date.now()
-    });
+        : Date.now(),
+      updatedAt: Date.now()
+    };
+
+    const nextProduct = await generateProductSeoData(baseProduct);
 
     setProducts((prev) => {
       const exists = prev.some((entry) => entry.id === nextProduct.id);
@@ -5090,6 +5603,7 @@ export default function App() {
     const primaryMedia = getPrimaryProductMedia(product);
     const cardFlag = product.badge || COLLECTION_COPY[product.category]?.eyebrow || "New Drop";
     const productSubtitle = formatProductSubtitle(product);
+    const productSeo = normalizeSeoData(product);
 
     return (
       <article
@@ -5127,7 +5641,7 @@ export default function App() {
             {primaryMedia?.type === "image" ? (
               <img
                 src={primaryMedia.src}
-                alt={product.name}
+                alt={getProductImageAlt(product, 0, product.name)}
                 loading="lazy"
                 decoding="async"
                 className="product-card__image"
@@ -5171,7 +5685,19 @@ export default function App() {
           <div className="product-card__body">
             <div className="product-card__meta-row">
               <div className="product-card__text">
-                <h3 className="product-card__title">{product.name}</h3>
+                <h3 className="product-card__title">
+                  <a
+                    href={buildProductPath(product)}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      openProduct(product);
+                    }}
+                    style={{ color: "inherit", textDecoration: "none" }}
+                  >
+                    {productSeo.heading || product.name}
+                  </a>
+                </h3>
                 <p className="product-card__subtitle">{productSubtitle}</p>
               </div>
 
@@ -5550,6 +6076,7 @@ export default function App() {
     }
 
     const finalPrice = discountPrice(selectedProduct);
+    const productSeo = normalizeSeoData(selectedProduct);
     const mediaItems = getProductMediaItems(selectedProduct);
     const selectedProductSizeChartImage = getProductSizeChartImage(selectedProduct);
     const selectedQuantity = Math.max(1, Number(productConfig.quantity) || 1);
@@ -5606,9 +6133,9 @@ export default function App() {
               </div>
 
               <div className="product-side__copy">
-                <h1 className="product-side__title">{selectedProduct.name}</h1>
+                <h1 className="product-side__title">{productSeo.heading || selectedProduct.name}</h1>
                 <p className="product-side__description">
-                  {selectedProduct.description}
+                  {productSeo.metaDescription || selectedProduct.description}
                 </p>
               </div>
 
@@ -5643,9 +6170,11 @@ export default function App() {
                     >
                       <img
                         src={selectedProductSizeChartImage}
-                        alt={`${selectedProduct.name} size chart`}
+                        alt={`${productSeo.heading || selectedProduct.name} size chart`}
                         className="product-size-chart__image"
                         draggable="false"
+                        loading="lazy"
+                        decoding="async"
                       />
                     </div>
                   </div>
@@ -5703,7 +6232,7 @@ export default function App() {
             className="product-media-column js-reveal"
             aria-label={`${selectedProduct.name} media gallery`}
           >
-            {galleryPanels.map((panel) => (
+            {galleryPanels.map((panel, panelIndex) => (
               <article
                 key={panel.id}
                 className={`product-media-item${
@@ -5723,9 +6252,12 @@ export default function App() {
                     >
                       <img
                         src={panel.src}
-                        alt={`${selectedProduct.name} ${panel.title}`}
+                        alt={getProductImageAlt(selectedProduct, panelIndex, `${selectedProduct.name} ${panel.title}`)}
                         className="product-media-asset product-media-asset--image"
                         style={{ filter: "none" }}
+                        loading={panelIndex === 0 ? "eager" : "lazy"}
+                        decoding="async"
+                        fetchPriority={panelIndex === 0 ? "high" : "auto"}
                       />
                     </button>
                   ) : panel.type === "video" ? (
@@ -5805,6 +6337,19 @@ export default function App() {
                 ))}
               </div>
 
+              {productSeo.trendingTags?.length > 0 ? (
+                <section className="product-side__section product-side__section--tight">
+                  <p className="product-side__label">Trending Searches</p>
+                  <div className="detail-chip-row product-option-row">
+                    {productSeo.trendingTags.slice(0, 8).map((tag) => (
+                      <span key={tag} className="button-secondary product-option-chip" style={secondaryButtonStyle}>
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+
               <div className="product-side__actions product-side__actions--secondary">
                 {isProductInStock ? (
                   <button
@@ -5825,6 +6370,23 @@ export default function App() {
             </div>
           </section>
         </div>
+
+        {relatedProducts.length > 0 ? (
+          <section className="catalog-section js-reveal" style={{ marginTop: "36px" }}>
+            <div className="catalog-section__heading">
+              <div>
+                <p className="catalog-section__eyebrow">Internal Discovery</p>
+                <h2 className="catalog-section__title">Related Products</h2>
+                <p className="catalog-section__description">
+                  Similar drops linked by category, style, and search intent.
+                </p>
+              </div>
+            </div>
+            <div className="catalog-grid">
+              {relatedProducts.map((product) => renderProductCard(product))}
+            </div>
+          </section>
+        ) : null}
       </div>
     );
   };

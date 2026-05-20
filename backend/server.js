@@ -72,6 +72,11 @@ const DEFAULT_ADMIN_EMAILS = [
 const FIREBASE_SECURETOKEN_CERTS_URL =
   "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
 const FIREBASE_CERT_CACHE_MS = 60 * 60 * 1000;
+const PUBLIC_STORE_COLLECTION = "appState";
+const PUBLIC_STORE_DOCUMENT = "primary";
+const STORE_BASE_URL = "https://vatsaura.in";
+const DEFAULT_BRAND_NAME = "Vatsaura";
+const DEFAULT_OPENAI_SEO_MODEL = "gpt-4o-mini";
 let firebaseSecureTokenCertCache = {
   expiresAt: 0,
   certs: null
@@ -341,6 +346,10 @@ const config = {
     accountSid: String(process.env.TWILIO_ACCOUNT_SID || "").trim(),
     authToken: String(process.env.TWILIO_AUTH_TOKEN || "").trim(),
     from: String(process.env.TWILIO_FROM || "").trim()
+  },
+  openai: {
+    apiKey: String(process.env.OPENAI_API_KEY || "").trim(),
+    model: String(process.env.OPENAI_SEO_MODEL || DEFAULT_OPENAI_SEO_MODEL).trim()
   }
 };
 
@@ -1062,6 +1071,480 @@ const sendEmailViaSmtp = async (
       hint
     };
   }
+};
+
+const xmlEscape = (value) =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+
+const stripHtml = (value) => String(value ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+const slugify = (value) =>
+  String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/-{2,}/g, "-");
+
+const buildProductSlug = (product) => {
+  const explicitSlug = slugify(product?.seo?.slug || product?.slug || "");
+
+  if (explicitSlug) {
+    return explicitSlug;
+  }
+
+  const baseSlug = slugify(product?.name || product?.category || "product");
+  const productIdSuffix = String(product?.id || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+  return baseSlug || productIdSuffix || `product-${Date.now()}`;
+};
+
+const buildProductPath = (product) => `/products/${buildProductSlug(product)}`;
+
+const buildProductUrl = (product) => `${STORE_BASE_URL}${buildProductPath(product)}`;
+
+const normalizeMerchantAvailability = (value, stock = 0) => {
+  const normalizedValue = String(value || "").trim().toLowerCase();
+
+  if (normalizedValue === "coming-soon") {
+    return "preorder";
+  }
+
+  if (normalizedValue === "out-of-stock") {
+    return "out of stock";
+  }
+
+  return Number(stock) > 0 ? "in stock" : "out of stock";
+};
+
+const normalizeMerchantCondition = (value) => {
+  const normalizedValue = String(value || "").trim().toLowerCase();
+  return normalizedValue === "used" || normalizedValue === "refurbished"
+    ? normalizedValue
+    : "new";
+};
+
+const formatMerchantPrice = (value) => `${(Number(value) || 0).toFixed(2)} INR`;
+
+const dedupeList = (values, limit = 50) =>
+  [...new Set((Array.isArray(values) ? values : []).map((entry) => String(entry || "").trim()).filter(Boolean))]
+    .slice(0, limit);
+
+const trimSentence = (value, maxLength = 160) => {
+  const cleaned = stripHtml(value).replace(/\s+/g, " ").trim();
+
+  if (cleaned.length <= maxLength) {
+    return cleaned;
+  }
+
+  const shortened = cleaned.slice(0, Math.max(0, maxLength - 1)).replace(/\s+\S*$/, "");
+  return `${shortened}.`;
+};
+
+const inferProductThemes = (product) => {
+  const source = `${product?.name || ""} ${product?.category || ""} ${product?.description || ""} ${product?.badge || ""}`.toLowerCase();
+  const themes = [];
+
+  if (/\bhanuman|bajrang|ram|krishna|mahadev|shiv|narsimha|narasimha|radha|hindu|spiritual|devotional\b/.test(source)) {
+    themes.push("spiritual", "hindu fashion");
+  }
+
+  if (/\banime|manga|otaku\b/.test(source)) {
+    themes.push("anime");
+  }
+
+  if (/\bover.?sized|streetwear|urban|drop|graphic\b/.test(source)) {
+    themes.push("streetwear", "oversized");
+  }
+
+  if (!themes.includes("streetwear")) {
+    themes.push("streetwear");
+  }
+
+  return dedupeList(themes, 8);
+};
+
+const buildKeywordCandidates = (product) => {
+  const name = String(product?.name || "").trim();
+  const category = String(product?.category || "").trim();
+  const description = stripHtml(product?.description || "");
+  const themes = inferProductThemes(product);
+  const lowerName = name.toLowerCase();
+  const spiritualMatch = lowerName.match(/hanuman|bajrangbali|krishna|mahadev|shiv|narsimha|narasimha|shree ram|ram|radha/);
+  const hero = spiritualMatch ? spiritualMatch[0].replace(/\b\w/g, (letter) => letter.toUpperCase()) : category || "Streetwear";
+  const fashionBase = name.replace(/\btee\b/gi, "t-shirt").replace(/\s+/g, " ").trim();
+  const pool = [
+    fashionBase,
+    `${hero} tshirt`,
+    `${hero} oversized tshirt`,
+    `${hero} oversized tee india`,
+    `${hero} streetwear`,
+    `${hero} graphic tee`,
+    "oversized tshirt india",
+    "premium oversized tshirt",
+    "spiritual streetwear",
+    "hindu fashion",
+    "streetwear india",
+    "anime streetwear india",
+    "graphic oversized tee",
+    category ? `${category} oversized tshirt` : "",
+    themes.includes("anime") ? `${hero} anime tee` : "",
+    themes.includes("spiritual") ? `spiritual oversized tshirt` : "",
+    themes.includes("streetwear") ? `${hero} streetwear india` : "",
+    description.includes("premium") ? "premium streetwear india" : ""
+  ];
+
+  return dedupeList(pool, 16);
+};
+
+const buildFallbackSeo = (product) => {
+  const name = String(product?.name || "").trim();
+  const brandName = String(product?.brand || DEFAULT_BRAND_NAME).trim() || DEFAULT_BRAND_NAME;
+  const category = String(product?.category || "Streetwear").trim();
+  const slug = buildProductSlug(product);
+  const canonicalUrl = `${STORE_BASE_URL}/products/${slug}`;
+  const keywords = buildKeywordCandidates(product);
+  const tags = dedupeList([
+    category,
+    ...inferProductThemes(product),
+    ...keywords.slice(0, 6)
+  ], 12);
+  const imageAltText = `${name} by ${brandName} - ${category} streetwear`;
+  const titleTheme = inferProductThemes(product).includes("spiritual")
+    ? "Spiritual Streetwear"
+    : inferProductThemes(product).includes("anime")
+      ? "Anime Streetwear"
+      : "Premium Streetwear";
+  const seoTitle = `${name} | ${titleTheme} | ${brandName}`.slice(0, 68);
+  const metaDescription = trimSentence(
+    product?.description ||
+      `Shop ${name} from ${brandName}. Premium ${category.toLowerCase()} streetwear inspired by Indian fashion trends.`,
+    158
+  );
+  const imageUrl = getProductImages(product)[0] || "";
+  const availability = normalizeMerchantAvailability(product?.availability, product?.stock);
+  const schema = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name,
+    description: metaDescription,
+    sku: String(product?.id || "").trim(),
+    url: canonicalUrl,
+    image: getProductImages(product),
+    brand: {
+      "@type": "Brand",
+      name: brandName
+    },
+    keywords: keywords.join(", "),
+    itemCondition: "https://schema.org/NewCondition",
+    offers: {
+      "@type": "Offer",
+      priceCurrency: "INR",
+      price: (Number(product?.price) || 0).toFixed(2),
+      availability:
+        availability === "in stock"
+          ? "https://schema.org/InStock"
+          : availability === "preorder"
+            ? "https://schema.org/PreOrder"
+            : "https://schema.org/OutOfStock",
+      url: canonicalUrl,
+      itemCondition: "https://schema.org/NewCondition"
+    }
+  };
+
+  return {
+    slug,
+    title: seoTitle,
+    metaDescription,
+    keywords,
+    trendingTags: dedupeList([...keywords.slice(0, 8), "indian streetwear", "fashion trends india"], 12),
+    productTags: tags,
+    imageAltText,
+    imageAltTexts: getProductImages(product).map((_, index) =>
+      index === 0 ? imageAltText : `${name} view ${index + 1} - ${category} streetwear`
+    ),
+    canonicalUrl,
+    heading: name,
+    openGraph: {
+      title: seoTitle,
+      description: metaDescription,
+      url: canonicalUrl,
+      image: imageUrl,
+      type: "product"
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: seoTitle,
+      description: metaDescription,
+      image: imageUrl
+    },
+    schema,
+    jsonLd: schema,
+    generatedAt: new Date().toISOString(),
+    source: config.openai.apiKey ? "ai-fallback" : "rules"
+  };
+};
+
+const tryParseJson = (value) => {
+  try {
+    return JSON.parse(String(value || "").trim());
+  } catch (_error) {
+    const cleaned = String(value || "").trim().replace(/^```json\s*|\s*```$/g, "");
+    return JSON.parse(cleaned);
+  }
+};
+
+const generateSeoWithOpenAI = async (product) => {
+  if (!config.openai.apiKey) {
+    return null;
+  }
+
+  const promptPayload = {
+    name: String(product?.name || "").trim(),
+    category: String(product?.category || "").trim(),
+    description: stripHtml(product?.description || ""),
+    badge: String(product?.badge || "").trim(),
+    price: Number(product?.price) || 0,
+    availability: normalizeMerchantAvailability(product?.availability, product?.stock),
+    brand: String(product?.brand || DEFAULT_BRAND_NAME).trim() || DEFAULT_BRAND_NAME,
+    themes: inferProductThemes(product)
+  };
+
+  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${config.openai.apiKey}`
+    },
+    body: JSON.stringify({
+      model: config.openai.model,
+      temperature: 0.3,
+      response_format: {
+        type: "json_object"
+      },
+      messages: [
+        {
+          role: "system",
+          content:
+            "You generate ecommerce SEO for Indian fashion and streetwear products. Return valid JSON only. Focus on high-intent Google search phrases, product discovery, Merchant Center compatibility, and concise ecommerce SEO. Avoid keyword stuffing. Use only data inferable from the product."
+        },
+        {
+          role: "user",
+          content: `Generate SEO JSON for this product:\n${JSON.stringify(promptPayload)}\n\nReturn keys: slug, title, metaDescription, keywords, trendingTags, productTags, imageAltText, imageAltTexts, heading, openGraph, twitter. keywords/trendingTags/productTags/imageAltTexts must be arrays. slug must be URL-safe lowercase hyphenated. Keep title under 68 characters and metaDescription under 160 characters.`
+        }
+      ]
+    })
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`OpenAI SEO generation failed (${response.status}): ${errorText}`);
+  }
+
+  const payload = await response.json();
+  const text = payload?.choices?.[0]?.message?.content || "{}";
+  return tryParseJson(text);
+};
+
+const normalizeSeoPayload = (product, seoInput) => {
+  const fallback = buildFallbackSeo(product);
+  const merged = {
+    ...fallback,
+    ...(seoInput && typeof seoInput === "object" ? seoInput : {})
+  };
+  const slug = slugify(merged.slug) || fallback.slug;
+  const canonicalUrl = `${STORE_BASE_URL}/products/${slug}`;
+  const imageUrl = getProductImages(product)[0] || "";
+  const keywords = dedupeList(merged.keywords || fallback.keywords, 16);
+  const trendingTags = dedupeList(merged.trendingTags || fallback.trendingTags, 14);
+  const productTags = dedupeList(merged.productTags || fallback.productTags, 14);
+  const imageAltTexts = dedupeList(
+    Array.isArray(merged.imageAltTexts) && merged.imageAltTexts.length > 0
+      ? merged.imageAltTexts
+      : fallback.imageAltTexts,
+    10
+  );
+  const title = String(merged.title || fallback.title).trim().slice(0, 68);
+  const metaDescription = trimSentence(merged.metaDescription || fallback.metaDescription, 158);
+  const schema = {
+    ...(fallback.schema || {}),
+    ...((merged.schema && typeof merged.schema === "object" ? merged.schema : {}) || {}),
+    name: String(product?.name || "").trim(),
+    description: metaDescription,
+    url: canonicalUrl,
+    image: getProductImages(product),
+    keywords: keywords.join(", ")
+  };
+
+  schema.brand = {
+    "@type": "Brand",
+    name: String(product?.brand || DEFAULT_BRAND_NAME).trim() || DEFAULT_BRAND_NAME
+  };
+
+  schema.offers = {
+    ...((fallback.schema && fallback.schema.offers) || {}),
+    ...((schema.offers && typeof schema.offers === "object" ? schema.offers : {}) || {}),
+    url: canonicalUrl
+  };
+
+  return {
+    slug,
+    title,
+    metaDescription,
+    keywords,
+    trendingTags,
+    productTags,
+    imageAltText: String(merged.imageAltText || imageAltTexts[0] || fallback.imageAltText).trim(),
+    imageAltTexts,
+    canonicalUrl,
+    heading: String(merged.heading || product?.name || fallback.heading).trim(),
+    openGraph: {
+      ...fallback.openGraph,
+      ...((merged.openGraph && typeof merged.openGraph === "object" ? merged.openGraph : {}) || {}),
+      title,
+      description: metaDescription,
+      url: canonicalUrl,
+      image: String(merged?.openGraph?.image || imageUrl || fallback.openGraph.image || "").trim(),
+      type: "product"
+    },
+    twitter: {
+      ...fallback.twitter,
+      ...((merged.twitter && typeof merged.twitter === "object" ? merged.twitter : {}) || {}),
+      title,
+      description: metaDescription,
+      image: String(merged?.twitter?.image || imageUrl || fallback.twitter.image || "").trim(),
+      card: "summary_large_image"
+    },
+    schema,
+    jsonLd: schema,
+    generatedAt: new Date().toISOString(),
+    source: merged.source || (config.openai.apiKey ? "ai" : "rules")
+  };
+};
+
+const getProductImages = (product) => {
+  const explicitImages = Array.isArray(product?.mediaImages)
+    ? product.mediaImages
+    : [];
+  const fallbackImage = product?.imageData ? [product.imageData] : [];
+
+  return [...explicitImages, ...fallbackImage]
+    .map((entry) => String(entry || "").trim())
+    .filter(Boolean)
+    .filter((entry, index, array) => array.indexOf(entry) === index);
+};
+
+const normalizeStoreProducts = (products) =>
+  (Array.isArray(products) ? products : [])
+    .map((product) => {
+      const images = getProductImages(product);
+      const price = Math.max(
+        0,
+        (Number(product?.price) || 0) -
+          Math.round(((Number(product?.price) || 0) * (Number(product?.discount) || 0)) / 100)
+      );
+
+      return {
+        id: String(product?.id || "").trim(),
+        title: String(product?.seo?.title || product?.name || "").trim(),
+        description: stripHtml(product?.seo?.metaDescription || product?.description || ""),
+        price,
+        availability: normalizeMerchantAvailability(product?.availability, product?.stock),
+        slug: buildProductSlug(product),
+        link: buildProductUrl(product),
+        imageLink: images[0] || "",
+        brand: String(product?.brand || "").trim(),
+        condition: normalizeMerchantCondition(product?.condition),
+        createdAt: Number(product?.createdAt) || 0,
+        updatedAt: Number(product?.updatedAt || product?.createdAt) || 0
+      };
+    })
+    .filter((product) => product.id && product.title && product.link && product.imageLink);
+
+const loadPublicStoreSnapshot = async () => {
+  const appInstance = initializeFirebaseAdmin();
+  const database = firebaseAdmin.firestore(appInstance);
+  const snapshot = await database
+    .collection(PUBLIC_STORE_COLLECTION)
+    .doc(PUBLIC_STORE_DOCUMENT)
+    .get();
+
+  if (!snapshot.exists) {
+    return null;
+  }
+
+  const data = snapshot.data();
+  return data && typeof data === "object" ? data : null;
+};
+
+const buildMerchantFeedXml = ({ products, settings }) => {
+  const brandName = String(settings?.websiteName || "").trim() || DEFAULT_BRAND_NAME;
+  const feedProducts = normalizeStoreProducts(products)
+    .sort((left, right) => Number(right.createdAt || 0) - Number(left.createdAt || 0));
+
+  const items = feedProducts
+    .map(
+      (product) => `    <item>
+      <g:id>${xmlEscape(product.id)}</g:id>
+      <title>${xmlEscape(product.title)}</title>
+      <description>${xmlEscape(product.description)}</description>
+      <link>${xmlEscape(product.link)}</link>
+      <g:image_link>${xmlEscape(product.imageLink)}</g:image_link>
+      <g:availability>${xmlEscape(product.availability)}</g:availability>
+      <g:price>${xmlEscape(formatMerchantPrice(product.price))}</g:price>
+      <g:brand>${xmlEscape(product.brand || brandName)}</g:brand>
+      <g:condition>${xmlEscape(product.condition)}</g:condition>
+    </item>`
+    )
+    .join("\n");
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">
+  <channel>
+    <title>${xmlEscape(brandName)}</title>
+    <link>${xmlEscape(STORE_BASE_URL)}</link>
+    <description>${xmlEscape(`${brandName} product feed for Google Merchant Center`)}</description>
+${items}
+  </channel>
+</rss>`;
+};
+
+const buildSitemapXml = ({ products }) => {
+  const now = new Date().toISOString();
+  const urls = [
+    {
+      loc: `${STORE_BASE_URL}/`,
+      changefreq: "daily",
+      priority: "1.0",
+      lastmod: now
+    },
+    ...normalizeStoreProducts(products).map((product) => ({
+      loc: product.link,
+      changefreq: "daily",
+      priority: "0.8",
+      lastmod: new Date(product.updatedAt || product.createdAt || Date.now()).toISOString()
+    }))
+  ];
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls
+  .map(
+    (entry) => `  <url>
+    <loc>${xmlEscape(entry.loc)}</loc>
+    <lastmod>${xmlEscape(entry.lastmod)}</lastmod>
+    <changefreq>${xmlEscape(entry.changefreq)}</changefreq>
+    <priority>${xmlEscape(entry.priority)}</priority>
+  </url>`
+  )
+  .join("\n")}
+</urlset>`;
 };
 
 const formatCurrencyInr = (value) =>
@@ -2286,6 +2769,79 @@ app.get("/api/health", (_req, res) => {
     },
     time: new Date().toISOString()
   });
+});
+
+app.post("/api/seo/product", async (req, res) => {
+  const product = req.body?.product;
+
+  if (!product || typeof product !== "object") {
+    res.status(400).json({ error: "Product payload is required." });
+    return;
+  }
+
+  try {
+    let aiSeo = null;
+
+    try {
+      aiSeo = await generateSeoWithOpenAI(product);
+    } catch (error) {
+      console.warn("AI SEO generation skipped:", error?.message || error);
+    }
+
+    const seo = normalizeSeoPayload(product, aiSeo);
+    res.json({ seo });
+  } catch (error) {
+    console.error("SEO generation failed:", error);
+    res.status(500).json({ error: "Unable to generate SEO data right now." });
+  }
+});
+
+app.get("/feed.xml", async (_req, res) => {
+  try {
+    const snapshot = await loadPublicStoreSnapshot();
+    const xml = buildMerchantFeedXml({
+      products: snapshot?.products || [],
+      settings: snapshot?.settings || {}
+    });
+
+    res.set("Content-Type", "application/xml; charset=utf-8");
+    res.set("Cache-Control", "public, max-age=300");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.send(xml);
+  } catch (error) {
+    console.error("Merchant feed generation failed:", error);
+    res.status(503).type("text/plain").send("Feed temporarily unavailable.");
+  }
+});
+
+app.get("/sitemap.xml", async (_req, res) => {
+  try {
+    const snapshot = await loadPublicStoreSnapshot();
+    const xml = buildSitemapXml({
+      products: snapshot?.products || []
+    });
+
+    res.set("Content-Type", "application/xml; charset=utf-8");
+    res.set("Cache-Control", "public, max-age=300");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.send(xml);
+  } catch (error) {
+    console.error("Sitemap generation failed:", error);
+    res.status(503).type("text/plain").send("Sitemap temporarily unavailable.");
+  }
+});
+
+app.get("/robots.txt", (_req, res) => {
+  res
+    .type("text/plain")
+    .send(
+      [
+        "User-agent: *",
+        "Allow: /",
+        `Sitemap: ${STORE_BASE_URL}/sitemap.xml`,
+        `Feed: ${STORE_BASE_URL}/feed.xml`
+      ].join("\n")
+    );
 });
 
 app.post("/upload", imageUpload.single("file"), async (req, res) => {

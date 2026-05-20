@@ -1,4 +1,5 @@
 # https://www.robotstxt.org/robotstxt.html
 User-agent: *
-Disallow:
+Allow: /
 Sitemap: https://vatsaura.in/sitemap.xml
+Feed: https://vatsaura.in/feed.xml
