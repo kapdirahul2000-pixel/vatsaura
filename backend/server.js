@@ -1105,7 +1105,10 @@ const buildProductSlug = (product) => {
   return baseSlug || productIdSuffix || `product-${Date.now()}`;
 };
 
-const buildProductPath = (product) => `/products/${buildProductSlug(product)}`;
+const buildProductPath = (product) => {
+  const params = new URLSearchParams({ product: String(product?.id || "").trim() });
+  return `/?${params.toString()}`;
+};
 
 const buildProductUrl = (product) => `${STORE_BASE_URL}${buildProductPath(product)}`;
 
@@ -1208,7 +1211,7 @@ const buildFallbackSeo = (product) => {
   const brandName = String(product?.brand || DEFAULT_BRAND_NAME).trim() || DEFAULT_BRAND_NAME;
   const category = String(product?.category || "Streetwear").trim();
   const slug = buildProductSlug(product);
-  const canonicalUrl = `${STORE_BASE_URL}/products/${slug}`;
+  const canonicalUrl = buildProductUrl(product);
   const keywords = buildKeywordCandidates(product);
   const tags = dedupeList([
     category,
@@ -1359,7 +1362,7 @@ const normalizeSeoPayload = (product, seoInput) => {
     ...(seoInput && typeof seoInput === "object" ? seoInput : {})
   };
   const slug = slugify(merged.slug) || fallback.slug;
-  const canonicalUrl = `${STORE_BASE_URL}/products/${slug}`;
+  const canonicalUrl = buildProductUrl(product);
   const imageUrl = getProductImages(product)[0] || "";
   const keywords = dedupeList(merged.keywords || fallback.keywords, 16);
   const trendingTags = dedupeList(merged.trendingTags || fallback.trendingTags, 14);
