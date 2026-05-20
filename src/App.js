@@ -6140,6 +6140,8 @@ export default function App() {
                       <img
                         src={resolveCloudinaryMediaUrl(settings.upiQrData)}
                         alt="UPI QR"
+                        loading="lazy"
+                        decoding="async"
                         style={{ width: "220px", maxWidth: "100%", filter: "none" }}
                       />
                     </div>
@@ -6183,6 +6185,8 @@ export default function App() {
                       <img
                         src={resolveCloudinaryMediaUrl(checkoutForm.paymentScreenshot)}
                         alt="Screenshot"
+                        loading="lazy"
+                        decoding="async"
                         style={{ width: "100%", height: "100px", objectFit: "cover", borderRadius: "0px" }}
                       />
                       <button
@@ -6285,13 +6289,13 @@ export default function App() {
           <div className="payment-footer__icons" aria-label="Payment methods we accept">
             {acceptedPaymentLogos.map((logo) => (
               <span className="payment-footer__icon-card" key={logo.name}>
-                <img src={logo.src} alt={logo.name} className="payment-footer__icon" />
+                <img src={logo.src} alt={logo.name} className="payment-footer__icon" loading="lazy" decoding="async" />
               </span>
             ))}
           </div>
           <div className="footer-powered">
             <span>Powered by</span>
-            <img src={razorpayLogoSrc} alt="Razorpay" className="footer-powered__logo" />
+            <img src={razorpayLogoSrc} alt="Razorpay" className="footer-powered__logo" loading="lazy" decoding="async" />
           </div>
         </footer>
       </div>
@@ -8922,6 +8926,8 @@ export default function App() {
                         <img
                           src={resolveCloudinaryMediaUrl(settings.upiQrData)}
                           alt="Configured UPI QR"
+                          loading="lazy"
+                          decoding="async"
                           style={{
                             width: "220px",
                             borderRadius: "16px",
@@ -9757,7 +9763,7 @@ export default function App() {
               <div className="site-footer__divider" style={{ width: "1px", height: "20px", background: "rgba(255,255,255,0.3)" }}></div>
               <div className="site-footer__powered">
                 <span className="site-footer__powered-text">Powered by</span>
-                <img src={razorpayLogoSrc} alt="Razorpay" className="site-footer__powered-logo" />
+                <img src={razorpayLogoSrc} alt="Razorpay" className="site-footer__powered-logo" loading="lazy" decoding="async" />
               </div>
             </div>
 
