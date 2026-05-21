@@ -65,7 +65,146 @@ const RAZORPAY_CHECKOUT_URL = "https://checkout.razorpay.com/v1/checkout.js";
 const STORE_BASE_URL = "https://vatsaura.in";
 const DEFAULT_BRAND_NAME = "Vatsaura";
 const COD_CHARGE = 100;
+const META_PIXEL_ID = String(process.env.REACT_APP_META_PIXEL_ID || "").trim();
+const META_PIXEL_SCRIPT_SRC = "https://connect.facebook.net/en_US/fbevents.js";
 let razorpayCheckoutPromise;
+let metaPixelPromise;
+
+const ensureMetaPixel = () => {
+  if (!META_PIXEL_ID || typeof window === "undefined" || typeof document === "undefined") {
+    return Promise.resolve(false);
+  }
+
+  if (window.fbq?.__vatsauraReady) {
+    return Promise.resolve(true);
+  }
+
+  if (metaPixelPromise) {
+    return metaPixelPromise;
+  }
+
+  metaPixelPromise = new Promise((resolve, reject) => {
+    if (!window.fbq) {
+      const fbq = function () {
+        fbq.callMethod
+          ? fbq.callMethod.apply(fbq, arguments)
+          : fbq.queue.push(arguments);
+      };
+
+      fbq.push = fbq;
+      fbq.loaded = true;
+      fbq.version = "2.0";
+      fbq.queue = [];
+      window.fbq = fbq;
+    }
+
+    const finalizeInit = () => {
+      if (!window.fbq?.__vatsauraReady) {
+        window.fbq("init", META_PIXEL_ID);
+        window.fbq.__vatsauraReady = true;
+      }
+      resolve(true);
+    };
+
+    const existingScript = document.querySelector(`script[src="${META_PIXEL_SCRIPT_SRC}"]`);
+    if (existingScript) {
+      if (window.fbq?.callMethod) {
+        finalizeInit();
+        return;
+      }
+
+      existingScript.addEventListener("load", finalizeInit, { once: true });
+      existingScript.addEventListener(
+        "error",
+        () => reject(new Error("Unable to load Meta Pixel.")),
+        { once: true }
+      );
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.async = true;
+    script.src = META_PIXEL_SCRIPT_SRC;
+    script.onload = finalizeInit;
+    script.onerror = () => reject(new Error("Unable to load Meta Pixel."));
+    document.head.appendChild(script);
+  }).catch((error) => {
+    console.warn("Meta Pixel setup skipped:", error?.message || error);
+    metaPixelPromise = null;
+    return false;
+  });
+
+  return metaPixelPromise;
+};
+
+const trackMetaEvent = async (eventName, params) => {
+  if (!META_PIXEL_ID || typeof window === "undefined") {
+    return;
+  }
+
+  const ready = await ensureMetaPixel();
+  if (!ready || typeof window.fbq !== "function") {
+    return;
+  }
+
+  if (params && Object.keys(params).length > 0) {
+    window.fbq("track", eventName, params);
+    return;
+  }
+
+  window.fbq("track", eventName);
+};
+
+const buildMetaProductPayload = (product, quantity = 1) => {
+  if (!product) {
+    return null;
+  }
+
+  const basePrice = Number(product.price || 0);
+  const discountPercent = Math.min(100, Math.max(0, Number(product.discount || 0)));
+  const unitPrice = Number(
+    (basePrice - (basePrice * discountPercent) / 100 || product.price || 0).toFixed(2)
+  );
+  const normalizedQuantity = Math.max(1, Number(quantity || 1));
+
+  return {
+    content_ids: [String(product.id || product.sku || product.name || "product")],
+    contents: [
+      {
+        id: String(product.id || product.sku || product.name || "product"),
+        quantity: normalizedQuantity,
+        item_price: unitPrice
+      }
+    ],
+    content_name: String(product.name || DEFAULT_BRAND_NAME),
+    content_category: String(product.category || product.department || "Apparel"),
+    content_type: "product",
+    currency: "INR",
+    value: Number((unitPrice * normalizedQuantity).toFixed(2))
+  };
+};
+
+const buildMetaCartPayload = (items, totalValue) => {
+  const normalizedItems = Array.isArray(items) ? items : [];
+
+  return {
+    content_ids: normalizedItems.map((item) =>
+      String(item.productId || item.id || item.sku || item.name || "product")
+    ),
+    contents: normalizedItems.map((item) => ({
+      id: String(item.productId || item.id || item.sku || item.name || "product"),
+      quantity: Math.max(1, Number(item.quantity || 1)),
+      item_price: Number(item.unitPrice || item.price || 0)
+    })),
+    content_type: "product",
+    currency: "INR",
+    num_items: normalizedItems.reduce(
+      (count, item) => count + Math.max(1, Number(item.quantity || 1)),
+      0
+    ),
+    value: Number(Number(totalValue || 0).toFixed(2))
+  };
+};
 
 const loadRazorpayCheckout = () => {
   if (window.Razorpay) {
@@ -1575,11 +1714,24 @@ const matchesOrderSearch = (order, term) => {
     return true;
   }
 
+  const createdAt = getTimestampMillis(order?.createdAt);
+  const createdDate = createdAt ? new Date(createdAt) : null;
+  const dateSearchValues = createdDate
+    ? [
+        createdDate.toLocaleDateString("en-IN", { timeZone: INDIA_TIMEZONE }),
+        createdDate.toLocaleDateString("en-GB", { timeZone: INDIA_TIMEZONE }),
+        createdDate.toLocaleDateString("en-CA", { timeZone: INDIA_TIMEZONE }),
+        formatDateTimeLabel(createdAt)
+      ]
+    : [];
+
   return [
     String(order?.id || ""),
     String(order?.customer?.name || ""),
     String(order?.customer?.phone || ""),
-    String(order?.userPhone || "")
+    String(order?.userPhone || ""),
+    String(order?.dateLabel || ""),
+    ...dateSearchValues
   ].some((value) => value.toLowerCase().includes(normalizedTerm));
 };
 
@@ -3462,6 +3614,27 @@ export default function App() {
   }, [activePage, authResolved, shouldExcludeFromVisitorTracking, storeHydrated]);
 
   useEffect(() => {
+    if (shouldExcludeFromVisitorTracking) {
+      return;
+    }
+
+    trackMetaEvent("PageView");
+  }, [activePage, selectedProductId, shouldExcludeFromVisitorTracking]);
+
+  useEffect(() => {
+    if (shouldExcludeFromVisitorTracking || activePage !== "product" || !selectedProduct) {
+      return;
+    }
+
+    const payload = buildMetaProductPayload(selectedProduct, Number(productConfig?.quantity || 1));
+    if (!payload) {
+      return;
+    }
+
+    trackMetaEvent("ViewContent", payload);
+  }, [activePage, productConfig?.quantity, selectedProduct, shouldExcludeFromVisitorTracking]);
+
+  useEffect(() => {
     if (!hasAdminAccess || !isAdminOwner) {
       setVisitorProfiles([]);
       setVisitorDays([]);
@@ -4030,6 +4203,7 @@ export default function App() {
 
     setCart((prev) => [...prev, cartItem]);
     setToast(`${product.name} added to cart.`);
+    trackMetaEvent("AddToCart", buildMetaProductPayload(product, quantity));
   };
 
   const addAndGoToCart = () => {
@@ -4080,6 +4254,7 @@ export default function App() {
       return;
     }
 
+    trackMetaEvent("InitiateCheckout", buildMetaCartPayload(cart, cartTotal));
     navigateTo("payment");
   };
 
@@ -4298,6 +4473,7 @@ export default function App() {
         const nextUsers = prev.filter((entry) => normalizeEmail(entry.email) !== email);
         return [nextUserRecord, ...nextUsers];
       });
+      trackMetaEvent("Purchase", buildMetaCartPayload(order.items, order.total));
       setCart([]);
       setCheckoutForm(initialCheckoutForm);
       setHistory(["home"]);
@@ -8125,7 +8301,7 @@ export default function App() {
                   <input
                     value={adminOrdersSearch}
                     onChange={(event) => setAdminOrdersSearch(event.target.value)}
-                    placeholder="Search by Order ID, Customer Name, or Phone Number"
+                    placeholder="Search by Order ID, Customer Name, Phone Number, or Date"
                     style={inputStyle}
                   />
                 </div>
