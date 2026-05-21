@@ -8,6 +8,7 @@ import {
   getDoc,
   onSnapshot,
   query,
+  serverTimestamp,
   setDoc,
   where
 } from "firebase/firestore";
@@ -52,7 +53,9 @@ const ANALYTICS_STORAGE_KEYS = {
 };
 const VISITOR_HEARTBEAT_MS = 30000;
 const LIVE_VISITOR_WINDOW_MS = 2 * 60 * 1000;
+const LIVE_VISITOR_FUTURE_TOLERANCE_MS = 60 * 1000;
 const LIVE_ACTIVITY_LIMIT = 6;
+const INDIA_TIMEZONE = "Asia/Kolkata";
 
 const CLOUDINARY_CLOUD_NAME = "dcm5dhh8e";
 const CLOUDINARY_UPLOAD_PRESET = "ml_default";
@@ -662,8 +665,35 @@ const writeSessionValue = (key, value) => {
   }
 };
 
+const getTimestampMillis = (value) => {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (typeof value === "string") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+
+  if (value instanceof Date) {
+    return value.getTime();
+  }
+
+  if (value && typeof value.toMillis === "function") {
+    const millis = value.toMillis();
+    if (Number.isFinite(millis)) {
+      return millis;
+    }
+  }
+
+  const fallback = new Date(value).getTime();
+  return Number.isFinite(fallback) ? fallback : 0;
+};
+
 const formatDateKey = (value = Date.now()) => {
-  const date = new Date(Number(value) || Date.now());
+  const date = new Date(getTimestampMillis(value) || Date.now());
   const year = date.getFullYear();
   const month = `${date.getMonth() + 1}`.padStart(2, "0");
   const day = `${date.getDate()}`.padStart(2, "0");
@@ -1389,7 +1419,9 @@ const normalizeEmail = (value) => String(value || "").trim().toLowerCase();
 const normalizePhone = (value) => String(value || "").replace(/\D/g, "");
 
 const formatDateTimeLabel = (value) =>
-  new Date(Number(value) || Date.now()).toLocaleString("en-IN");
+  new Date(getTimestampMillis(value) || Date.now()).toLocaleString("en-IN", {
+    timeZone: INDIA_TIMEZONE
+  });
 
 const buildUserDocId = (email) => normalizeEmail(email);
 const RETURN_REQUEST_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
@@ -2294,8 +2326,13 @@ export default function App() {
     [visitorDays, todayVisitorDateKey]
   );
   const liveVisitorSessions = useMemo(() => {
-    const cutoff = Date.now() - LIVE_VISITOR_WINDOW_MS;
-    return visitorSessions.filter((entry) => Number(entry.lastSeenAt || 0) >= cutoff);
+    const now = Date.now();
+    const cutoff = now - LIVE_VISITOR_WINDOW_MS;
+    const futureLimit = now + LIVE_VISITOR_FUTURE_TOLERANCE_MS;
+    return visitorSessions.filter((entry) => {
+      const lastSeenAt = getTimestampMillis(entry.lastSeenAt);
+      return lastSeenAt >= cutoff && lastSeenAt <= futureLimit;
+    });
   }, [visitorSessions]);
   const liveVisitorCount = useMemo(() => {
     const uniqueVisitorIds = new Set(
@@ -2306,7 +2343,10 @@ export default function App() {
   const recentVisitorActivity = useMemo(
     () =>
       [...liveVisitorSessions]
-        .sort((left, right) => Number(right.lastSeenAt || 0) - Number(left.lastSeenAt || 0))
+        .sort(
+          (left, right) =>
+            getTimestampMillis(right.lastSeenAt) - getTimestampMillis(left.lastSeenAt)
+        )
         .slice(0, LIVE_ACTIVITY_LIMIT),
     [liveVisitorSessions]
   );
@@ -3297,7 +3337,7 @@ export default function App() {
               id: visitorId,
               createdAt: visitorCreatedAt,
               firstVisitDate: formatDateKey(visitorCreatedAt),
-              lastSeenAt: timestamp,
+              lastSeenAt: serverTimestamp(),
               lastVisitDate: dateKey,
               userAgent: visitorUserAgent
             },
@@ -3310,7 +3350,7 @@ export default function App() {
               visitorId,
               dateKey,
               createdAt: timestamp,
-              lastSeenAt: timestamp
+              lastSeenAt: serverTimestamp()
             },
             { merge: true }
           ),
@@ -3321,7 +3361,7 @@ export default function App() {
               visitorId,
               page: normalizedPage,
               startedAt,
-              lastSeenAt: timestamp,
+              lastSeenAt: serverTimestamp(),
               userAgent: visitorUserAgent
             },
             { merge: true }
@@ -3387,7 +3427,7 @@ export default function App() {
           id: visitorId,
           createdAt: visitorCreatedAt,
           firstVisitDate: formatDateKey(visitorCreatedAt),
-          lastSeenAt: timestamp,
+          lastSeenAt: serverTimestamp(),
           lastVisitDate: dateKey,
           userAgent: visitorUserAgent
         },
@@ -3400,7 +3440,7 @@ export default function App() {
           visitorId,
           dateKey,
           createdAt: timestamp,
-          lastSeenAt: timestamp
+          lastSeenAt: serverTimestamp()
         },
         { merge: true }
       ),
@@ -3411,7 +3451,7 @@ export default function App() {
           visitorId,
           page: normalizedPage,
           startedAt,
-          lastSeenAt: timestamp,
+          lastSeenAt: serverTimestamp(),
           userAgent: visitorUserAgent
         },
         { merge: true }
