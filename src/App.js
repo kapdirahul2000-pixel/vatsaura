@@ -2173,6 +2173,7 @@ export default function App() {
     readSessionValue(STORAGE_KEYS.adminSession, "")
   );
   const [hasAdminAccess, setHasAdminAccess] = useState(false);
+  const [authResolved, setAuthResolved] = useState(false);
   const [adminBackendAccess, setAdminBackendAccess] = useState(null);
   const [adminLoginForm, setAdminLoginForm] = useState({
     email: frontendAdminEmail,
@@ -2255,6 +2256,15 @@ export default function App() {
     users.find((entry) => entry.email?.toLowerCase() === userEmail),
     [users, userEmail]
   );
+  const normalizedUserRole = String(currentUserRecord?.role || user?.role || "")
+    .trim()
+    .toLowerCase();
+  const isPrivilegedRoleUser = Boolean(normalizedUserRole) && normalizedUserRole !== "customer";
+  const isDashboardUser =
+    isAdminOwner &&
+    (hasAdminAccess || adminAuthStep === "authenticated" || Boolean(adminSessionToken));
+  const shouldExcludeFromVisitorTracking =
+    authResolved && (isAdminOwner || isDashboardUser || isPrivilegedRoleUser);
   const uniqueOrders = useMemo(() => sortOrdersNewestFirst(orders), [orders]);
   const auraPoints = useMemo(() => Number(currentUserRecord?.auraPoints || 0), [currentUserRecord]);
   const siteName = settings.websiteName || defaultSettings.websiteName;
@@ -3165,6 +3175,7 @@ export default function App() {
       if (!firebaseUser) {
         setAdminBackendAccess(null);
         setUser(null);
+        setAuthResolved(true);
         return;
       }
 
@@ -3226,6 +3237,7 @@ export default function App() {
         ...prev.filter((entry) => normalizeEmail(entry.email) !== email)
       ]);
       setUser(nextUser);
+      setAuthResolved(true);
 
       try {
         await setDoc(
@@ -3247,7 +3259,7 @@ export default function App() {
   }, [activePage, history]);
 
   useEffect(() => {
-    if (!storeHydrated) {
+    if (!storeHydrated || !authResolved || shouldExcludeFromVisitorTracking) {
       return undefined;
     }
 
@@ -3347,10 +3359,15 @@ export default function App() {
 
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [storeHydrated]);
+  }, [authResolved, shouldExcludeFromVisitorTracking, storeHydrated]);
 
   useEffect(() => {
-    if (!visitorTrackingRef.current.ready || !storeHydrated) {
+    if (
+      !visitorTrackingRef.current.ready ||
+      !storeHydrated ||
+      !authResolved ||
+      shouldExcludeFromVisitorTracking
+    ) {
       return;
     }
 
@@ -3402,7 +3419,7 @@ export default function App() {
     ]).catch((error) =>
       console.warn("Visitor page tracking skipped:", error?.message || error)
     );
-  }, [activePage, storeHydrated]);
+  }, [activePage, authResolved, shouldExcludeFromVisitorTracking, storeHydrated]);
 
   useEffect(() => {
     if (!hasAdminAccess || !isAdminOwner) {
