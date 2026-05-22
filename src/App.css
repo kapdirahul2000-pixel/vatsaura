@@ -359,7 +359,8 @@ textarea,
 .hero-feature-card,
 .drawer-link,
 .drawer-logout,
-.product-card__media {
+.product-card__media,
+.product-card__media-link {
   transition: transform 220ms ease, box-shadow 220ms ease, opacity 220ms ease;
   will-change: transform, box-shadow, opacity;
 }
@@ -1197,6 +1198,8 @@ textarea,
 }
 
 .product-card:focus-visible,
+.product-card__media-link:focus-visible,
+.product-card__title-link:focus-visible,
 .product-card__wishlist:focus-visible {
   outline: 2px solid #111111;
   outline-offset: 2px;
@@ -1233,6 +1236,18 @@ textarea,
 }
 
 .product-card__media {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.product-card__media-link,
+.product-card__title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.product-card__media-link {
   display: block;
   width: 100%;
   height: 100%;

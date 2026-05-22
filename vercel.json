@@ -3,6 +3,10 @@
     {
       "source": "/feed.xml",
       "destination": "https://vatsaura.onrender.com/feed.xml"
+    },
+    {
+      "source": "/product/:slug",
+      "destination": "/index.html"
     }
   ]
 }

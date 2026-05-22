@@ -861,17 +861,47 @@ const buildAbsoluteStoreUrl = (path = "/") => {
   return new URL(normalizedPath, `${STORE_BASE_URL}/`).toString();
 };
 
-const buildProductPath = (productId) => {
-  const params = new URLSearchParams(window.location.search);
-  params.set("product", String(productId || "").trim());
-  return `/?${params.toString()}`;
+const createProductSlug = (value) => {
+  const slug = String(value || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  return slug || "product";
 };
 
-const buildProductUrl = (productId) => buildAbsoluteStoreUrl(buildProductPath(productId));
+const getProductSlug = (product) =>
+  createProductSlug(product?.slug || product?.name || product?.id || "product");
 
-const getProductIdFromLocation = () => {
+const buildProductPath = (product) => `/product/${getProductSlug(product)}`;
+
+const buildProductUrl = (product) => buildAbsoluteStoreUrl(buildProductPath(product));
+
+const getProductRouteParamFromLocation = () => {
+  const pathMatch = window.location.pathname.match(/^\/product\/([^/?#]+)/i);
+
+  if (pathMatch?.[1]) {
+    return decodeURIComponent(pathMatch[1]).trim();
+  }
+
   const params = new URLSearchParams(window.location.search);
   return String(params.get("product") || "").trim();
+};
+
+const findProductByRouteParam = (products, routeParam) => {
+  const normalizedParam = createProductSlug(routeParam);
+
+  return (
+    products.find((product) => getProductSlug(product) === normalizedParam) ||
+    defaultProducts.find((product) => getProductSlug(product) === normalizedParam) ||
+    products.find((product) => String(product.id || "").trim() === String(routeParam || "").trim()) ||
+    defaultProducts.find((product) => String(product.id || "").trim() === String(routeParam || "").trim()) ||
+    null
+  );
 };
 
 const syncCanonicalUrl = (href) => {
@@ -964,7 +994,7 @@ const buildLocalKeywordCandidates = (product) => {
 };
 
 const buildLocalSeoPayload = (product) => {
-  const canonicalUrl = buildProductUrl(product?.id || "");
+  const canonicalUrl = buildProductUrl(product);
   const brandName = String(product?.brand || DEFAULT_BRAND_NAME).trim() || DEFAULT_BRAND_NAME;
   const keywords = buildLocalKeywordCandidates(product);
   const metaDescription = trimSeoText(
@@ -1017,7 +1047,7 @@ const buildLocalSeoPayload = (product) => {
 const normalizeSeoData = (product) => {
   const fallback = buildLocalSeoPayload(product);
   const seo = product?.seo && typeof product.seo === "object" ? product.seo : {};
-  const canonicalUrl = buildProductUrl(product?.id || "");
+  const canonicalUrl = buildProductUrl(product);
   const title = trimSeoText(seo.title || fallback.title, 68);
   const metaDescription = trimSeoText(seo.metaDescription || fallback.metaDescription, 158);
   const imageUrl = getProductImages(product)[0] || "";
@@ -1811,6 +1841,7 @@ const getProductMediaItems = (product) => {
 
 const normalizeProduct = (product) => ({
   ...product,
+  slug: getProductSlug(product),
   colors: Array.isArray(product.colors)
     ? product.colors
     : String(product.colors || "")
@@ -1840,7 +1871,7 @@ const buildProductSchema = (product, brandName) => {
   }
 
   const seo = normalizeSeoData(product);
-  const productUrl = seo.canonicalUrl || buildProductUrl(product.id);
+  const productUrl = seo.canonicalUrl || buildProductUrl(product);
   const productImages = getProductImages(product);
   const productPrice = discountPrice(product);
   const availability = normalizeProductAvailability(product.availability, product.stock);
@@ -2416,6 +2447,7 @@ export default function App() {
   const [storeHydrated, setStoreHydrated] = useState(false);
 
   const usersRef = useRef(users);
+  const productsRef = useRef(products);
   const legacyOrdersRef = useRef([]);
   const legacyUsersRef = useRef([]);
   const drawerRef = useRef(null);
@@ -2492,7 +2524,13 @@ export default function App() {
   const storeContactEmail = settings.contactEmail || defaultSettings.contactEmail;
   const storeAboutUs = settings.aboutUs || defaultSettings.aboutUs;
   const managedTshirtCategories = useMemo(() => sanitizeTshirtCategories(settings.tshirtCategories), [settings.tshirtCategories]);
-  const selectedProduct = useMemo(() => products.find((item) => item.id === selectedProductId) || null, [products, selectedProductId]);
+  const selectedProduct = useMemo(
+    () =>
+      products.find((item) => item.id === selectedProductId) ||
+      defaultProducts.find((item) => item.id === selectedProductId) ||
+      null,
+    [products, selectedProductId]
+  );
   const enabledPaymentOptions = useMemo(() => paymentCatalog.filter(
     (option) => settings.paymentMethods?.[option.value]
   ), [settings.paymentMethods]);
@@ -3256,11 +3294,32 @@ export default function App() {
   }, [selectedProduct]);
 
   useEffect(() => {
+    const routeParam = getProductRouteParamFromLocation();
+
+    if (!routeParam) {
+      return;
+    }
+
+    const routedProduct = findProductByRouteParam(products, routeParam);
+
+    if (!routedProduct) {
+      setSelectedProductId("");
+      setProductConfig(null);
+      setActivePage("product");
+      return;
+    }
+
+    setSelectedProductId(routedProduct.id);
+    setProductConfig(createDefaultConfig(routedProduct));
+    setActivePage("product");
+  }, [products]);
+
+  useEffect(() => {
     const brandName = siteName || DEFAULT_BRAND_NAME;
     const seo = selectedProduct ? normalizeSeoData(selectedProduct) : null;
     const isProductPage = activePage === "product" && selectedProduct;
     const canonicalUrl = isProductPage
-      ? seo?.canonicalUrl || buildProductUrl(selectedProduct.id)
+      ? seo?.canonicalUrl || buildProductUrl(selectedProduct)
       : buildAbsoluteStoreUrl("/");
     const title = isProductPage
       ? seo?.title || `${selectedProduct.name} | ${brandName}`
@@ -3498,6 +3557,10 @@ export default function App() {
   }, [activePage, history]);
 
   useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
+
+  useEffect(() => {
     if (!storeHydrated || !authResolved || shouldExcludeFromVisitorTracking) {
       return undefined;
     }
@@ -3727,12 +3790,32 @@ export default function App() {
   }, [hasAdminAccess, isAdminOwner]);
 
   useEffect(() => {
-    window.history.replaceState({ vatsauraPage: activePageRef.current }, "");
+    window.history.replaceState({ vatsauraPage: activePageRef.current }, "", window.location.href);
 
     const handleBrowserBack = () => {
+      const routeParam = getProductRouteParamFromLocation();
+
+      if (routeParam) {
+        const routedProduct = findProductByRouteParam(productsRef.current, routeParam);
+
+        setSelectedProductId(routedProduct?.id || "");
+        setProductConfig(routedProduct ? createDefaultConfig(routedProduct) : null);
+        setActivePage("product");
+        setMenuOpen(false);
+        setShowTshirtMenu(false);
+        setSearchSuggestionsOpen(false);
+        return;
+      }
+
       const currentHistory = pageHistoryRef.current;
 
       if (currentHistory.length === 0) {
+        setSelectedProductId("");
+        setProductConfig(null);
+        setActivePage("home");
+        setMenuOpen(false);
+        setShowTshirtMenu(false);
+        setSearchSuggestionsOpen(false);
         return;
       }
 
@@ -3764,7 +3847,7 @@ export default function App() {
     }
 
     setHistory((prev) => [...prev, activePage]);
-    window.history.pushState({ vatsauraPage: page }, "");
+    window.history.pushState({ vatsauraPage: page }, "", page === "product" ? window.location.href : "/");
     setActivePage(page);
     setMenuOpen(false);
     setShowTshirtMenu(false);
@@ -3777,6 +3860,15 @@ export default function App() {
     }
     const previousPage = history[history.length - 1] || "home";
     setHistory((prev) => prev.slice(0, -1));
+    window.history.pushState(
+      { vatsauraPage: previousPage },
+      "",
+      previousPage === "product" && selectedProduct ? buildProductPath(selectedProduct) : "/"
+    );
+    if (previousPage !== "product") {
+      setSelectedProductId("");
+      setProductConfig(null);
+    }
     setActivePage(previousPage);
     setMenuOpen(false);
     setShowTshirtMenu(false);
@@ -3787,6 +3879,9 @@ export default function App() {
     if (activePage === "profile") {
       setIsEditingProfile(false);
     }
+    window.history.pushState({ vatsauraPage: "home" }, "", "/");
+    setSelectedProductId("");
+    setProductConfig(null);
     setActivePage("home");
     setHistory([]);
     setMenuOpen(false);
@@ -3879,6 +3974,9 @@ export default function App() {
   const openDepartment = (department, category = "all") => {
     setSelectedDepartment(department);
     setSelectedCategory(category);
+    window.history.pushState({ vatsauraPage: "home" }, "", "/");
+    setSelectedProductId("");
+    setProductConfig(null);
     setActivePage("home");
     setShowTshirtMenu(false);
     setCatalogEditionsOpen(false);
@@ -4153,9 +4251,32 @@ export default function App() {
   };
 
   const openProduct = (product) => {
+    if (!product) {
+      return;
+    }
+
+    if (activePage === "profile") {
+      setIsEditingProfile(false);
+    }
+
+    const productPath = buildProductPath(product);
+    const currentPath = `${window.location.pathname}${window.location.search}`;
+
+    if (activePage !== "product" || selectedProductId !== product.id || currentPath !== productPath) {
+      setHistory((prev) => [...prev, activePage]);
+      window.history.pushState(
+        { vatsauraPage: "product", productSlug: getProductSlug(product) },
+        "",
+        productPath
+      );
+    }
+
     setSelectedProductId(product.id);
     setProductConfig(createDefaultConfig(product));
-    navigateTo("product");
+    setActivePage("product");
+    setMenuOpen(false);
+    setShowTshirtMenu(false);
+    setSearchSuggestionsOpen(false);
   };
 
   const handleProductMediaTouchStart = (event) => {
@@ -5682,6 +5803,11 @@ export default function App() {
     const primaryMedia = getPrimaryProductMedia(product);
     const cardFlag = product.badge || COLLECTION_COPY[product.category]?.eyebrow || "New Drop";
     const productSubtitle = formatProductSubtitle(product);
+    const productPath = buildProductPath(product);
+    const openProductLink = (event) => {
+      event.preventDefault();
+      openProduct(product);
+    };
 
     return (
       <article
@@ -5710,60 +5836,71 @@ export default function App() {
         <div className="product-card__media-shell">
           <span className="product-card__flag">{cardFlag}</span>
 
-          <div
-            className="product-card__media"
-            style={{
-              background: primaryMedia ? "transparent" : tone.soft
-            }}
+          <a
+            href={productPath}
+            onClick={openProductLink}
+            className="product-card__media-link"
+            aria-label={`View ${product.name}`}
           >
-            {primaryMedia?.type === "image" ? (
-              <img
-                src={primaryMedia.src}
-                alt={getProductImageAlt(product, 0, product.name)}
-                loading="lazy"
-                decoding="async"
-                className="product-card__image"
-                style={{
-                  filter: "none"
-                }}
-              />
-            ) : primaryMedia?.type === "video" ? (
-              <video
-                src={primaryMedia.src}
-                autoPlay
-                loop
-                muted
-                playsInline
-                preload="metadata"
-                className="product-card__image"
-                style={{
-                  filter: "none"
-                }}
-              />
-            ) : (
-              <div className="product-card__placeholder">
-                <p
+            <div
+              className="product-card__media"
+              style={{
+                background: primaryMedia ? "transparent" : tone.soft
+              }}
+            >
+              {primaryMedia?.type === "image" ? (
+                <img
+                  src={primaryMedia.src}
+                  alt={getProductImageAlt(product, 0, product.name)}
+                  loading="lazy"
+                  decoding="async"
+                  className="product-card__image"
                   style={{
-                    margin: 0,
-                    fontSize: "12px",
-                    letterSpacing: "3px",
-                    textTransform: "uppercase",
-                    color: tone.muted
+                    filter: "none"
                   }}
-                >
-                  {COLLECTION_COPY[product.category]?.eyebrow || "Luxury Collection"}
-                </p>
-                <h3 style={{ margin: "12px 0 0", fontSize: "28px" }}>{product.category}</h3>
-              </div>
-            )}
-          </div>
+                />
+              ) : primaryMedia?.type === "video" ? (
+                <video
+                  src={primaryMedia.src}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  preload="metadata"
+                  className="product-card__image"
+                  style={{
+                    filter: "none"
+                  }}
+                />
+              ) : (
+                <div className="product-card__placeholder">
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: "12px",
+                      letterSpacing: "3px",
+                      textTransform: "uppercase",
+                      color: tone.muted
+                    }}
+                  >
+                    {COLLECTION_COPY[product.category]?.eyebrow || "Luxury Collection"}
+                  </p>
+                  <h3 style={{ margin: "12px 0 0", fontSize: "28px" }}>{product.category}</h3>
+                </div>
+              )}
+            </div>
+          </a>
         </div>
 
         <div className="product-card__content">
           <div className="product-card__body">
             <div className="product-card__meta-row">
               <div className="product-card__text">
-                <h3 className="product-card__title">{product.name}</h3>
+                <h3 className="product-card__title">
+                  <a href={productPath} onClick={openProductLink} className="product-card__title-link">
+                    {product.name}
+                  </a>
+                </h3>
                 <p className="product-card__subtitle">{productSubtitle}</p>
               </div>
 
