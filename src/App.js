@@ -3416,6 +3416,30 @@ export default function App() {
       return undefined;
     }
 
+    const revealVisibleItems = () => {
+      revealItems.forEach((item) => {
+        const rect = item.getBoundingClientRect();
+        const isInViewport =
+          rect.top < window.innerHeight &&
+          rect.bottom > 0 &&
+          rect.left < window.innerWidth &&
+          rect.right > 0;
+
+        if (isInViewport) {
+          item.classList.add("is-visible");
+        }
+      });
+    };
+    const revealFrame = window.requestAnimationFrame(revealVisibleItems);
+    const revealFallbackTimer = window.setTimeout(revealVisibleItems, 180);
+
+    if (typeof IntersectionObserver === "undefined") {
+      return () => {
+        window.cancelAnimationFrame(revealFrame);
+        window.clearTimeout(revealFallbackTimer);
+      };
+    }
+
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
@@ -3432,9 +3456,14 @@ export default function App() {
 
     revealItems.forEach((item) => observer.observe(item));
 
-    return () => observer.disconnect();
+    return () => {
+      window.cancelAnimationFrame(revealFrame);
+      window.clearTimeout(revealFallbackTimer);
+      observer.disconnect();
+    };
   }, [
     activePage,
+    selectedProductId,
     selectedCategory,
     sortBy,
     products.length,
