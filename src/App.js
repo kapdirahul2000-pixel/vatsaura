@@ -35,7 +35,8 @@ const STORAGE_KEYS = {
   users: "vatsauraUsers",
   products: "vatsauraProducts",
   settings: "vatsauraSettings",
-  adminSession: "vatsauraAdminSession"
+  adminSession: "vatsauraAdminSession",
+  adminVisitorExclusion: "vatsauraAdminVisitorExclusion"
 };
 const FIRESTORE_PATHS = {
   publicStoreCollection: "appState",
@@ -2356,6 +2357,9 @@ export default function App() {
   const [adminSessionToken, setAdminSessionToken] = useState(() =>
     readSessionValue(STORAGE_KEYS.adminSession, "")
   );
+  const [adminVisitorExclusionToken, setAdminVisitorExclusionToken] = useState(() =>
+    readLocalValue(STORAGE_KEYS.adminVisitorExclusion, "")
+  );
   const [hasAdminAccess, setHasAdminAccess] = useState(false);
   const [authResolved, setAuthResolved] = useState(false);
   const [adminBackendAccess, setAdminBackendAccess] = useState(null);
@@ -2448,7 +2452,37 @@ export default function App() {
     isAdminOwner &&
     (hasAdminAccess || adminAuthStep === "authenticated" || Boolean(adminSessionToken));
   const shouldExcludeFromVisitorTracking =
-    authResolved && (isAdminOwner || isDashboardUser || isPrivilegedRoleUser);
+    authResolved &&
+    (isAdminOwner ||
+      isDashboardUser ||
+      isPrivilegedRoleUser ||
+      Boolean(adminVisitorExclusionToken));
+  const excludedAdminVisitorId = shouldExcludeFromVisitorTracking
+    ? readLocalValue(ANALYTICS_STORAGE_KEYS.visitorId, "")
+    : "";
+  const customerVisitorProfiles = useMemo(
+    () =>
+      excludedAdminVisitorId
+        ? visitorProfiles.filter(
+            (entry) => String(entry.visitorId || entry.id || "") !== excludedAdminVisitorId
+          )
+        : visitorProfiles,
+    [excludedAdminVisitorId, visitorProfiles]
+  );
+  const customerVisitorDays = useMemo(
+    () =>
+      excludedAdminVisitorId
+        ? visitorDays.filter((entry) => String(entry.visitorId || "") !== excludedAdminVisitorId)
+        : visitorDays,
+    [excludedAdminVisitorId, visitorDays]
+  );
+  const customerVisitorSessions = useMemo(
+    () =>
+      excludedAdminVisitorId
+        ? visitorSessions.filter((entry) => String(entry.visitorId || "") !== excludedAdminVisitorId)
+        : visitorSessions,
+    [excludedAdminVisitorId, visitorSessions]
+  );
   const uniqueOrders = useMemo(() => sortOrdersNewestFirst(orders), [orders]);
   const auraPoints = useMemo(() => Number(currentUserRecord?.auraPoints || 0), [currentUserRecord]);
   const siteName = settings.websiteName || defaultSettings.websiteName;
@@ -2472,20 +2506,20 @@ export default function App() {
   const monthlySales = useMemo(() => getRangeTotal(uniqueOrders, startOfMonth()), [uniqueOrders]);
   const totalSales = useMemo(() => sumSales(uniqueOrders), [uniqueOrders]);
   const todayVisitorDateKey = useMemo(() => formatDateKey(Date.now()), []);
-  const totalVisitorCount = useMemo(() => visitorProfiles.length, [visitorProfiles]);
+  const totalVisitorCount = useMemo(() => customerVisitorProfiles.length, [customerVisitorProfiles]);
   const todayVisitorCount = useMemo(
-    () => visitorDays.filter((entry) => entry.dateKey === todayVisitorDateKey).length,
-    [visitorDays, todayVisitorDateKey]
+    () => customerVisitorDays.filter((entry) => entry.dateKey === todayVisitorDateKey).length,
+    [customerVisitorDays, todayVisitorDateKey]
   );
   const liveVisitorSessions = useMemo(() => {
     const now = Date.now();
     const cutoff = now - LIVE_VISITOR_WINDOW_MS;
     const futureLimit = now + LIVE_VISITOR_FUTURE_TOLERANCE_MS;
-    return visitorSessions.filter((entry) => {
+    return customerVisitorSessions.filter((entry) => {
       const lastSeenAt = getTimestampMillis(entry.lastSeenAt);
       return lastSeenAt >= cutoff && lastSeenAt <= futureLimit;
     });
-  }, [visitorSessions]);
+  }, [customerVisitorSessions]);
   const liveVisitorCount = useMemo(() => {
     const uniqueVisitorIds = new Set(
       liveVisitorSessions.map((entry) => String(entry.visitorId || "")).filter(Boolean)
@@ -2503,7 +2537,7 @@ export default function App() {
     [liveVisitorSessions]
   );
   const visitorTrend = useMemo(() => {
-    const countsByDate = visitorDays.reduce((accumulator, entry) => {
+    const countsByDate = customerVisitorDays.reduce((accumulator, entry) => {
       const key = String(entry.dateKey || "");
 
       if (!key) {
@@ -2520,7 +2554,7 @@ export default function App() {
       label: formatShortDateLabel(dateKey),
       count: countsByDate[dateKey] || 0
     }));
-  }, [visitorDays]);
+  }, [customerVisitorDays]);
   const visitorTrendMax = useMemo(
     () => Math.max(1, ...visitorTrend.map((entry) => Number(entry.count || 0))),
     [visitorTrend]
@@ -3032,6 +3066,19 @@ export default function App() {
   useEffect(() => {
     writeSessionValue(STORAGE_KEYS.adminSession, adminSessionToken);
   }, [adminSessionToken]);
+
+  useEffect(() => {
+    if (authResolved && isAdminOwner && userEmail) {
+      writeLocalValue(STORAGE_KEYS.adminVisitorExclusion, userEmail);
+      setAdminVisitorExclusionToken(userEmail);
+      return;
+    }
+
+    if (authResolved && userEmail && !isAdminOwner) {
+      writeLocalValue(STORAGE_KEYS.adminVisitorExclusion, "");
+      setAdminVisitorExclusionToken("");
+    }
+  }, [authResolved, isAdminOwner, userEmail]);
 
   useEffect(() => {
     return () => {
@@ -3849,6 +3896,8 @@ export default function App() {
 
     setAdminSessionToken(userEmail);
     writeSessionValue(STORAGE_KEYS.adminSession, userEmail);
+    writeLocalValue(STORAGE_KEYS.adminVisitorExclusion, userEmail);
+    setAdminVisitorExclusionToken(userEmail);
     setHasAdminAccess(true);
     setAdminAuthStep("authenticated");
     setAdminLoginForm((prev) => ({
