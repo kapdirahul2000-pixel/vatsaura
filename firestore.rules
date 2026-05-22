@@ -92,11 +92,15 @@ service cloud.firestore {
       return value is int && value > 0;
     }
 
+    function validAnalyticsSeenAt(value) {
+      return validAnalyticsTimestamp(value) || value is timestamp;
+    }
+
     function validVisitorProfile(visitorId) {
       return request.resource.data.id == visitorId &&
         validVisitorId(request.resource.data.id) &&
         validAnalyticsTimestamp(request.resource.data.createdAt) &&
-        validAnalyticsTimestamp(request.resource.data.lastSeenAt) &&
+        validAnalyticsSeenAt(request.resource.data.lastSeenAt) &&
         validVisitorDateKey(request.resource.data.firstVisitDate) &&
         validVisitorDateKey(request.resource.data.lastVisitDate) &&
         request.resource.data.userAgent is string &&
@@ -109,7 +113,7 @@ service cloud.firestore {
         validVisitorId(request.resource.data.visitorId) &&
         validVisitorDateKey(request.resource.data.dateKey) &&
         validAnalyticsTimestamp(request.resource.data.createdAt) &&
-        validAnalyticsTimestamp(request.resource.data.lastSeenAt);
+        validAnalyticsSeenAt(request.resource.data.lastSeenAt);
     }
 
     function validVisitorSession(sessionId) {
@@ -121,7 +125,7 @@ service cloud.firestore {
         request.resource.data.page.size() > 0 &&
         request.resource.data.page.size() <= 80 &&
         validAnalyticsTimestamp(request.resource.data.startedAt) &&
-        validAnalyticsTimestamp(request.resource.data.lastSeenAt) &&
+        validAnalyticsSeenAt(request.resource.data.lastSeenAt) &&
         request.resource.data.userAgent is string &&
         request.resource.data.userAgent.size() <= 280;
     }
