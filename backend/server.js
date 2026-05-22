@@ -1600,6 +1600,8 @@ const buildMerchantFeedXml = ({ products, settings }) => {
       <g:price>${xmlEscape(formatMerchantPrice(product.price))}</g:price>
       <g:brand>${xmlEscape(product.brand || brandName)}</g:brand>
       <g:condition>${xmlEscape(product.condition)}</g:condition>
+      <g:excluded_destination>Local_inventory_ads</g:excluded_destination>
+      <g:excluded_destination>Free_local_listings</g:excluded_destination>
     </item>`
     )
     .join("\n");
