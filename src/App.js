@@ -3333,7 +3333,7 @@ export default function App() {
     const keywords = isProductPage ? (seo?.keywords || []).join(", ") : "premium streetwear, oversized tshirts, fashion india";
     const previewImage = isProductPage
       ? seo?.openGraph?.image || seo?.twitter?.image || getProductImages(selectedProduct)[0] || ""
-      : buildAbsoluteStoreUrl("/logo512.png");
+      : buildAbsoluteStoreUrl("/android-chrome-512x512.png");
 
     document.title = title;
     syncCanonicalUrl(canonicalUrl);
